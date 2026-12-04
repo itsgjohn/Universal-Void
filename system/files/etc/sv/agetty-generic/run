@@ -1,0 +1,21 @@
+#!/bin/sh
+# Void's agetty-generic run script, changed to wait for dbus and elogind, so a
+# login on a tty always gets its elogind session.
+
+tty=${PWD##*-}
+
+sv check dbus >/dev/null || exit 1
+sv check elogind >/dev/null || exit 1
+
+# shellcheck disable=SC1091 # the service's own settings
+[ -r conf ] && . ./conf
+
+if [ -x /sbin/getty ] || [ -x /bin/getty ]; then
+	GETTY=getty
+elif [ -x /sbin/agetty ] || [ -x /bin/agetty ]; then
+	GETTY=agetty
+fi
+
+# shellcheck disable=SC2086 # GETTY_ARGS is a list of options
+exec chpst -P "${GETTY}" ${GETTY_ARGS} \
+	"${tty}" "${BAUD_RATE}" "${TERM_NAME}"

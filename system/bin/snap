@@ -1,0 +1,104 @@
+#!/bin/sh
+# snap: snapshots and rollback of / on Btrfs. /home is never touched.
+# Layout: subvolume @ is /, subvolume @snapshots is mounted at /.snapshots.
+# A snapshot is /.snapshots/<id> (read-only), its date and note <id>.info.
+set -eu
+
+dir=/.snapshots
+keep=${SNAP_KEEP:-10}             # snapshots kept after "snap update"
+min_free=${SNAP_MIN_FREE_MB:-2048} # free space "snap update" asks for
+
+die() { echo "snap: $*" >&2; exit 1; }
+usage() {
+    echo "usage: snap new [note] | list | del <id> | update [xbps options] | rollback <id>" >&2
+    exit 2
+}
+need_root() { [ "$(id -u)" -eq 0 ] || die "run as root (sudo snap ...)"; }
+
+# All snapshot ids, oldest first.
+ids() {
+    for d in "$dir"/*/; do
+        d=${d%/}
+        case ${d##*/} in *[!0-9]*) ;; *) echo "${d##*/}" ;; esac
+    done | sort -n
+}
+exists() {
+    case $1 in '' | *[!0-9]*) die "not a snapshot id: '$1'" ;; esac
+    [ -d "$dir/$1" ] || die "no snapshot $1"
+}
+# True when / is this snapshot (booted from the GRUB snapshot menu).
+booted() { [ "$(findmnt -no FSROOT /)" = "/@snapshots/$1" ]; }
+
+new() {
+    id=$(ids | tail -n 1)
+    id=$((${id:-0} + 1))
+    btrfs subvolume snapshot -r / "$dir/$id" >/dev/null
+    printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" | tr '\n' ' ' >"$dir/$id.info"
+    echo "snapshot $id created"
+}
+list() {
+    for id in $(ids); do
+        mark=''
+        if booted "$id"; then mark=' (booted)'; fi
+        printf '%4s  %s%s\n' "$id" "$(cat "$dir/$id.info" 2>/dev/null)" "$mark"
+    done
+}
+del() {
+    exists "$1"
+    if booted "$1"; then die "snapshot $1 is the running system"; fi
+    btrfs subvolume delete "$dir/$1" >/dev/null
+    rm -f "$dir/$1.info"
+    echo "snapshot $1 deleted"
+}
+# Delete the oldest snapshots until $keep are left.
+prune() {
+    excess=$(($(ids | wc -l) - keep))
+    for id in $(ids); do
+        [ "$excess" -gt 0 ] || break
+        if ! booted "$id"; then
+            del "$id"
+            excess=$((excess - 1))
+        fi
+    done
+}
+update() {
+    free=$(df -Pm / | awk 'NR == 2 { print $4 }')
+    [ "$free" -ge "$min_free" ] ||
+        die "only $free MiB free, want $min_free (delete snapshots or @old-* subvolumes)"
+    new "before update"
+    # xbps must be current before it will upgrade anything else.
+    if ! { xbps-install -Su "$@" xbps && xbps-install -Su "$@"; }; then
+        die "update failed; to undo it: snap rollback $id"
+    fi
+    prune
+}
+# Keep the current @ under another name and put a writable copy of <id> there.
+rollback() {
+    exists "$1"
+    dev=$(findmnt -nvo SOURCE "$dir")
+    top=$(mktemp -d /run/snap.XXXXXX)
+    mount -o subvolid=5 "$dev" "$top"
+    trap 'umount "$top" && rmdir "$top"' EXIT
+    old=@old-$(date +%Y%m%d-%H%M%S)
+    [ ! -e "$top/$old" ] || die "$old already exists, try again"
+    mv "$top/@" "$top/$old"
+    if ! btrfs subvolume snapshot "$top/@snapshots/$1" "$top/@" >/dev/null; then
+        mv "$top/$old" "$top/@"
+        die "rollback failed, nothing changed"
+    fi
+    sync
+    echo "rolled back to snapshot $1; the previous system is kept as $old"
+    echo "rebooting"
+    reboot
+}
+
+cmd=${1:-}
+[ $# -eq 0 ] || shift
+case $cmd in
+new) need_root; new "$@" ;;
+list) list ;;
+del) need_root; [ $# -eq 1 ] || usage; del "$1" ;;
+update) need_root; [ "$keep" -ge 1 ] || die "SNAP_KEEP must be 1 or more"; update "$@" ;;
+rollback) need_root; [ $# -eq 1 ] || usage; rollback "$1" ;;
+*) usage ;;
+esac

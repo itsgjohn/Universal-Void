@@ -1,0 +1,74 @@
+# Packages of the installed system: one name per line, "#" starts a comment.
+# The live ISO carries all of these (and their dependencies) in its offline
+# repository. noctalia comes from the Universal Void repository
+# (https://universalrepo.pages.dev/void); the rest from the Void repositories.
+
+# Base system, kernel, firmware, graphics
+base-system
+dash
+dracut
+linux
+linux-firmware
+linux-firmware-network
+linux-firmware-amd
+linux-firmware-intel
+mesa
+mesa-dri
+tzdata
+vulkan-loader
+
+# Boot and filesystem
+grub
+grub-x86_64-efi
+efibootmgr
+btrfs-progs
+grub-btrfs
+inotify-tools
+os-prober
+
+# Applications and desktop
+dejavu-fonts-ttf
+elinks
+fastfetch
+fish-shell
+foot
+fzf
+git
+gvfs
+gvfs-mtp
+gvfs-afc
+libnotify
+mangowc
+noctalia
+ripgrep
+tmux
+yazi
+zoxide
+
+# Containers
+podman
+crun
+slirp4netns
+fuse-overlayfs
+shadow
+
+# Hardware support
+pipewire
+libspa-bluetooth
+alsa-pipewire
+wireplumber
+wireplumber-elogind
+bluez
+brightnessctl
+dbus
+elogind
+pciutils
+polkit
+NetworkManager
+usbmuxd
+usbutils
+udisks2
+dosfstools
+exfatprogs
+ntfs-3g
+fuse3

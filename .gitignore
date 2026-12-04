@@ -1,0 +1,13 @@
+# Build output (ISO, logs, downloads): made by installer/iso/build-iso.py
+build/
+# Zig's caches and output, if a command ran without --cache-dir / --prefix
+.zig-cache/
+zig-out/
+# The demo's fake disk (installer/dev/demo.sh)
+.demo/
+# Python's compiled files
+__pycache__/
+# Large images that should never go into git
+*.iso
+*.qcow2
+*.img

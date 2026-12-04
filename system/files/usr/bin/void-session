@@ -1,0 +1,77 @@
+#!/bin/sh
+# void-session: the login shell of the installer's accounts. On tty1 it starts
+# the desktop (Mango, which starts Noctalia); anywhere else, or when Mango
+# exits, it is an ordinary login shell (fish when installed, else sh).
+set -eu
+
+# The system language. Login does not set it for this shell, and without it the
+# desktop runs in the C locale.
+if [ -r /etc/locale.conf ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/locale.conf
+    set +a
+fi
+
+fallback_shell() {
+    if [ -x /usr/bin/fish ]; then
+        exec /usr/bin/fish -l
+    fi
+    exec /bin/sh -l
+}
+
+# Called with arguments ("su user -c cmd", ssh, scp): behave like sh.
+if [ $# -gt 0 ] && [ "$1" != "--session" ]; then
+    exec /bin/sh "$@"
+fi
+
+if [ "${1:-}" = "--session" ]; then
+    shift
+
+    export XDG_SESSION_TYPE=wayland
+    export XDG_SESSION_DESKTOP=mango
+    export XDG_CURRENT_DESKTOP=mango
+    if [ -x /usr/bin/fish ]; then
+        export SHELL=/usr/bin/fish
+    fi
+    export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+    runtime_dir=/run/user/$(id -u)
+    if [ ! -d "$runtime_dir" ]; then
+        runtime_dir=/tmp/void-$(id -u)
+        mkdir -p "$runtime_dir"
+        chmod 700 "$runtime_dir"
+    fi
+    export XDG_RUNTIME_DIR="$runtime_dir"
+
+    if [ -x /usr/bin/pipewire ]; then
+        /usr/bin/pipewire >/dev/null 2>&1 &
+    fi
+    if [ -x /usr/bin/wireplumber ]; then
+        /usr/bin/wireplumber >/dev/null 2>&1 &
+    fi
+
+    automount_pid=
+    if [ -x /usr/bin/void-automount ]; then
+        /usr/bin/void-automount >>"${HOME:-/tmp}/.automount.log" 2>&1 &
+        automount_pid=$!
+    fi
+    /usr/bin/mango >>"${HOME:-/tmp}/.mango.log" 2>&1 || true
+    # The automounter ends with the session.
+    [ -z "$automount_pid" ] || kill "$automount_pid" 2>/dev/null || true
+    fallback_shell
+fi
+
+tty_path=$(tty 2>/dev/null || true)
+if [ "$tty_path" != /dev/tty1 ] ||
+   [ -n "${WAYLAND_DISPLAY:-}" ] ||
+   [ -n "${DISPLAY:-}" ] ||
+   [ ! -x /usr/bin/mango ]; then
+    fallback_shell
+fi
+
+if [ -x /usr/bin/dbus-run-session ]; then
+    exec /usr/bin/dbus-run-session -- /usr/bin/void-session --session
+fi
+
+exec /usr/bin/void-session --session
