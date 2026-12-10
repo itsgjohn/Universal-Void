@@ -10,7 +10,7 @@ the key to `update.zig`, which changes the **model** (`model.zig`: all your
 answers so far, kept in `m.picks`). Then the screen is redrawn from the
 model: `screen.zig` picks the current step's file in `screens/`, and that
 file draws itself using the widgets in `ui.zig` and `views.zig`. On Review,
-`install.zig` turns the model into `VOID_…` variables and starts the backend.
+`plan.zig` turns the model into `VOID_…` variables and `stream.zig` starts the backend.
 
 **Learn (for every file here):** Zig basics. Each file starts with a comment
 saying what it does: read that first.
@@ -50,12 +50,23 @@ saying what it does: read that first.
 
 ### `install.zig`
 - **What:** Zig.
-- **Does:** Turns your answers into the `VOID_…` variables, starts the
-  backend, and keeps the list of install stages (`stages`), which must match
+- **Does:** Keeps the list of install stages (`stages`), which must match
   the hook names in `backend/hooks/`.
-- **Related:** `stream.zig`, `backend/void-install-backend`.
-- **Easy change:** To pass a new answer to the backend, add one
-  `put(&env, "VOID_…", …)` line.
+- **Related:** `plan.zig`, `attempt.zig`, `stream.zig`, `backend/void-install-backend`.
+- **Easy change:** None.
+
+### `plan.zig`, `target.zig`, `attempt.zig`
+- **What:** Zig.
+- **Does:** `plan.zig` is the **install plan**: `fromModel(m)` gathers your
+  answers, `wipeOf(m)` says whether wiping the disk is authorised, and
+  `Plan.env()` builds every `VOID_…` variable (all names live here).
+  `target.zig` is the **disk target**: whole or custom, the ESP and size
+  constants, and `blockReason`, which says why a target is refused.
+  `attempt.zig` is one **install attempt**: step progress, log, failure,
+  retry and the double ctrl+c abort window.
+- **Related:** `install.zig`, `stream.zig`, `backend/hooks/`.
+- **Easy change:** To pass a new answer to the backend, add one variable in
+  `Plan.env()`; a test checks the backend reads it.
 
 ### `ui.zig`
 - **What:** Zig.
@@ -116,14 +127,13 @@ saying what it does: read that first.
 - **Related:** the matching `screens/` files.
 - **Easy change:** None needed.
 
-### Step logic that's too big for `screens/`: `accounts.zig`, `fonts.zig`, `custom.zig`, `layout.zig`, `part_view.zig`, `catalog.zig`, `password.zig`
+### Step logic that's too big for `screens/`: `accounts.zig`, `custom.zig`, `layout.zig`, `part_view.zig`, `password.zig`
 - **What:** Zig.
-- **Does:** `accounts.zig` holds the administrator, root and other-people
-  screens. `fonts.zig` is the Fonts step. `catalog.zig` reads
-  `data/fonts.tsv`. `custom.zig` is the Custom partition path (runs
-  `cfdisk`). `layout.zig` and `part_view.zig` cover the whole-disk layout and
+- **Does:** `accounts.zig` holds the account rules (names, hash checks, the
+  other-accounts file); the screens are in `screens/`. `custom.zig` is the
+  Custom partition domain (scan; runs `cfdisk` from its screen). `layout.zig` and `part_view.zig` cover the whole-disk layout and
   its bar graph. `password.zig` encrypts passwords (sha512-crypt), so the
   backend never sees them in plain text.
 - **Related:** the matching `screens/` files.
-- **Easy change:** `accounts.zig:103` and `:498`, the pre-filled username
+- **Easy change:** `screens/administrator.zig:22` and `:153`, the pre-filled username
   `"you"`.

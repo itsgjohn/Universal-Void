@@ -34,12 +34,13 @@ htop          ← add a line like this
 
 **File:** `installer/iso/live-packages.txt`. Same format.
 
-### Offer another font in the Fonts screen
+### Change the default fonts
 
-**File:** `installer/data/fonts.tsv`. One line per font family. The columns
-are separated by **tabs**, not spaces, and the comment at the top of the file
-explains each column. Copy an existing line and change it. Use only packages
-from Void's main repository.
+There is no Fonts screen: every install gets `dejavu-fonts-ttf`,
+`noto-fonts-ttf` and `noto-fonts-emoji` (all in `system/packages.txt`).
+**File:** `system/files/etc/fonts/local.conf` says which family is preferred
+(Noto, with DejaVu as the fallback). To add a font, add its package to
+`system/packages.txt`.
 
 ---
 
@@ -135,7 +136,7 @@ practice.
 
 ### The name pre-filled in the Username field
 
-**File:** `installer/src/accounts.zig:103` and `:498` (the `"you"`).
+**File:** `installer/src/screens/administrator.zig:22` and `:153` (the `"you"`).
 
 ### What the Mango launcher key opens
 

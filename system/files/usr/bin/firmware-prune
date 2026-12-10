@@ -1,0 +1,157 @@
+#!/bin/sh
+# firmware-prune [-r ROOT] [-n] [--all]
+#
+# Removes firmware for internal (PCI) devices this machine does not have, and
+# tells xbps not to unpack those files again (/etc/xbps.d/90-firmware-prune.conf).
+#
+# A firmware file belongs to the modules that declare it (modinfo) and to the
+# drivers linux-firmware's WHENCE file lists it under. A module is judged
+# together with the modules that use it (ath11k with ath11k_pci, btintel with
+# btusb). Deleted: files that belong only to PCI-only modules whose devices
+# are absent. Kept: firmware of the modules of the devices present (and of
+# their dependencies and users); of every module that can drive a USB device
+# (it may be plugged in later) or has any other alias (ACPI, SDIO, platform,
+# OF, I2C...); of every module with no alias at all; and every file no module
+# owns (e.g. CPU microcode). When unsure, it keeps.
+#
+# Re-run it after a hardware change: files pruned before that are now needed
+# are restored by reinstalling the linux-firmware packages (needs a
+# repository). --all removes the configuration and reinstalls every
+# linux-firmware package, restoring everything.
+#   -r ROOT  work on the system mounted at ROOT (the hardware is still read
+#            from this machine's /sys)
+#   -n       dry run: print what would happen, change nothing
+set -eu
+
+lib=$(dirname -- "$0")/../lib/void/firmware.sh
+[ -r "$lib" ] || lib=/usr/lib/void/firmware.sh
+# shellcheck source=../lib/void/firmware.sh disable=SC1091
+. "$lib"
+
+FW_XBPS_INSTALL=${FW_XBPS_INSTALL:-xbps-install}
+FW_XBPS_QUERY=${FW_XBPS_QUERY:-xbps-query}
+
+usage() {
+    echo "usage: firmware-prune [-r ROOT] [-n] [--all]" >&2
+    exit 2
+}
+
+root=
+dry=0
+all=0
+while [ $# -gt 0 ]; do
+    case $1 in
+    -r)
+        [ $# -ge 2 ] || usage
+        root=${2%/}
+        shift 2
+        ;;
+    -n) dry=1 && shift ;;
+    --all) all=1 && shift ;;
+    -h | --help) usage ;;
+    *) usage ;;
+    esac
+done
+
+say() { echo "firmware-prune: $*"; }
+
+fw=$(fw_dir "$root")
+conf=$root/etc/xbps.d/90-firmware-prune.conf
+
+# firmware_packages: the installed linux-firmware* packages of ROOT.
+firmware_packages() {
+    "$FW_XBPS_QUERY" -r "${root:-/}" -l 2>/dev/null |
+        awk '{ print $2 }' | sed 's/-[^-]*$//' | grep '^linux-firmware' || :
+}
+
+# reinstall: unpack every installed linux-firmware package again, honouring
+# the current noextract patterns.
+reinstall() {
+    pkgs=$(firmware_packages)
+    if [ -z "$pkgs" ]; then
+        say "no linux-firmware packages installed"
+        return 0
+    fi
+    say "reinstalling $(echo "$pkgs" | tr '\n' ' ')(needs a repository: the network or the offline repo)"
+    # shellcheck disable=SC2086 # one package name per word
+    "$FW_XBPS_INSTALL" -r "${root:-/}" -fy $pkgs
+}
+
+if [ "$all" = 1 ]; then
+    if [ "$dry" = 1 ]; then
+        say "would remove $conf and reinstall: $(firmware_packages | tr '\n' ' ')"
+        exit 0
+    fi
+    rm -f "$conf"
+    reinstall
+    say "all firmware restored"
+    exit 0
+fi
+
+[ -d "$fw" ] || {
+    say "no firmware directory: $fw"
+    exit 0
+}
+kernels=$(fw_kernels "$root")
+[ -n "$kernels" ] || {
+    say "no kernel modules found under ${root:-/}/usr/lib/modules"
+    exit 1
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# What to delete and restore: see fw_prune_plan in the library.
+fw_prune_plan "$root" "$tmp"
+
+n=$(wc -l <"$tmp/delete" | tr -d ' ')
+m=$(($(wc -l <"$tmp/on-disk") - n))
+bytes=0
+while IFS= read -r p; do
+    if [ -f "$fw/$p" ] && [ ! -L "$fw/$p" ]; then
+        bytes=$((bytes + $(wc -c <"$fw/$p")))
+    fi
+done <"$tmp/delete"
+mib=$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1048576 }')
+r=$(wc -l <"$tmp/restore" | tr -d ' ')
+
+if [ "$dry" = 1 ]; then
+    [ "$r" -eq 0 ] || say "would restore $r files pruned before (reinstalls the linux-firmware packages)"
+    say "would prune $n files ($mib MiB), kept $m"
+    exit 0
+fi
+
+# The configuration first, so a reinstall already skips the dropped files.
+mkdir -p "${conf%/*}"
+[ ! -f "$conf" ] || cp -p "$conf" "$tmp/old-conf"
+if [ -s "$tmp/drop" ]; then
+    {
+        echo "# Written by firmware-prune on $(date -u +%Y-%m-%d): firmware for internal PCI"
+        echo "# devices this machine does not have. xbps does not unpack these files."
+        echo "# After a hardware change, run: firmware-prune"
+        echo "# To restore all firmware, run: firmware-prune --all"
+        cat "$tmp/patterns"
+    } >"$conf.new"
+    mv -f "$conf.new" "$conf"
+else
+    rm -f "$conf"
+fi
+
+if [ "$r" -gt 0 ]; then
+    say "restoring $r files pruned before"
+    if ! reinstall; then
+        # Put the old configuration back, so the next run still knows them.
+        if [ -f "$tmp/old-conf" ]; then mv -f "$tmp/old-conf" "$conf"; else rm -f "$conf"; fi
+        say "error: reinstall failed, nothing changed; run it again with a repository"
+        exit 1
+    fi
+fi
+
+while IFS= read -r p; do
+    rm -f "$fw/$p"
+done <"$tmp/delete"
+# Remove directories left empty (rmdir refuses the others).
+find "$fw" -depth -mindepth 1 -type d -exec rmdir {} + 2>/dev/null || :
+
+m=$(fw_tree "$root" | wc -l | tr -d ' ')
+say "pruned $n files ($mib MiB), kept $m"

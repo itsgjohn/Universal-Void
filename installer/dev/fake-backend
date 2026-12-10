@@ -1,0 +1,30 @@
+#!/bin/sh
+# fake-backend: a pretend install backend for the Zig tests and dev/demo.sh.
+# It prints what backend/void-install-backend prints, one "@@STEP <id>" per
+# hook in backend/hooks (in order, named the same way) with the environment
+# that stage would see, secrets masked, then "@@DONE". It changes nothing.
+#
+#   VOID_HOOK_DELAY  whole seconds each stage pretends to take (default 1)
+#   VOID_FAKE_FAIL   a stage id to fail at, to see the failure screen
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+hooks=$here/../backend/hooks
+# step, say and die, exactly as the real hooks print them.
+# shellcheck source=../backend/lib.sh disable=SC1091
+. "$here/../backend/lib.sh"
+
+for hook in "$hooks"/[0-9][0-9]-*.sh; do
+	[ -f "$hook" ] || die "no hooks found in $hooks"
+	id=${hook##*/}
+	id=${id%.sh}
+	id=${id#[0-9][0-9]-}
+	step "$id"
+	say "pretending to run ${hook##*/}; nothing is written"
+	if [ "${VOID_FAKE_FAIL:-}" = "$id" ]; then
+		die "failing on purpose (VOID_FAKE_FAIL=$id)"
+	fi
+	sleep "${VOID_HOOK_DELAY:-1}"
+done
+
+echo "@@DONE"

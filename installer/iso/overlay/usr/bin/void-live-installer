@@ -1,0 +1,14 @@
+#!/bin/sh
+# What tty1 of the live system runs instead of login (see
+# /etc/sv/agetty-tty1/conf): the installer, then a root shell when it closes.
+# agetty passes login-style arguments, which are ignored.
+export HOME=/root USER=root LOGNAME=root SHELL=/bin/sh
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export TERM="${TERM:-linux}"
+export VOID_BACKEND=/usr/lib/void-installer/backend/void-install-backend
+cd "$HOME" || exit 1
+
+/usr/lib/void-installer/void-installer
+echo
+echo "The installer closed. Run void-live-installer to start it again."
+exec /bin/sh -l

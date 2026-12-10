@@ -12,6 +12,7 @@ linux-firmware
 linux-firmware-network
 linux-firmware-amd
 linux-firmware-intel
+linux-firmware-nvidia
 mesa
 mesa-dri
 tzdata
@@ -28,11 +29,11 @@ os-prober
 
 # Applications and desktop
 dejavu-fonts-ttf
+noto-fonts-ttf
+noto-fonts-emoji
 elinks
 fastfetch
-fish-shell
 foot
-fzf
 git
 gvfs
 gvfs-mtp
@@ -40,10 +41,6 @@ gvfs-afc
 libnotify
 mangowc
 noctalia
-ripgrep
-tmux
-yazi
-zoxide
 
 # Containers
 podman

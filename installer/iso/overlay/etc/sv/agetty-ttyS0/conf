@@ -1,0 +1,8 @@
+# shellcheck disable=SC2034  # read by runit's agetty run script
+# Live system: the serial console (VMs, headless tests) behaves like tty1:
+# no login prompt, it runs the installer as root. A modern TERM makes the
+# installer draw solid bars and boxes; vt100 (Void's serial default) would
+# switch it to its plain-ASCII fallback.
+GETTY_ARGS="--noclear --skip-login --login-program /usr/bin/void-live-installer --autologin root"
+BAUD_RATE=115200
+TERM_NAME=xterm-256color

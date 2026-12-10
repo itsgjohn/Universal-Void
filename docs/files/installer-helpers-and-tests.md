@@ -40,10 +40,10 @@ purpose, update the saved screens with `VOID_UPDATE_GOLDEN=1 zig build test
 | `navigation_test.zig` | Moving between steps, going back, editing from Review |
 | `keyboard_test.zig`, `multi_test.zig` | Layouts, switch key, multi-select lists |
 | `lists_test.zig` | Reading keymaps, languages and time zones from files |
-| `fonts_test.zig` | The Fonts step and the catalog |
 | `accounts_test.zig` | Account screens and password checks |
 | `partition_test.zig`, `layout_test.zig`, `custom_test.zig` | Disk screens, the layout math, small-screen fitting, the Custom path |
 | `backend_test.zig` | Starting the backend (with `dev/fake-backend`), its output, failures; also that `stages` matches `backend/hooks/` |
+| `target_test.zig`, `plan_test.zig`, `attempt_test.zig` | Why a disk target is refused, the wipe rule and `VOID_*` variables (every name must be read by the backend), one install attempt |
 | `done_test.zig` | The final screen's reboot or power-off choice |
 | `system_test.zig` | Time zones, Wi-Fi, disk listing |
 | `arena_test.zig` | Redrawing doesn't keep eating memory |

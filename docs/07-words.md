@@ -9,6 +9,9 @@
 | **Backend** | The shell scripts that really install (`installer/backend/`). |
 | **Hook** | One of the nine numbered backend scripts, run in order. |
 | **`VOID_…` variables** | How the TUI passes your answers to the backend. |
+| **Install plan** | Everything the installer has decided from your answers, in one place (`plan.zig`): whether wiping the disk is allowed, and the `VOID_…` variables sent to the backend. |
+| **Disk target** | The disk choice and its rules (`target.zig`): whole disk or custom, the boot partition, and why a choice is refused. |
+| **Install attempt** | One run of the install (`attempt.zig`): its steps, log, failure and retry. |
 | **Zig** | The programming language the TUI is written in. |
 | **POSIX sh** | The plain, portable shell language. Every script here uses it, not bash. |
 | **xbps** | Void's package manager (`xbps-install`, `xbps-remove`, `xbps-query`). |

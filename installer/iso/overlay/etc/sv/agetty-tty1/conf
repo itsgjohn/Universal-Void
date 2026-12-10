@@ -1,0 +1,10 @@
+# Live system: tty1 skips the login prompt and runs the installer as root.
+# Void's other agetty-ttyN/conf files lead to this one, so every getty reads
+# it: only the service directory ending in tty1 gets the installer.
+if [ "${PWD##*-}" = tty1 ] && [ -x /usr/bin/void-live-installer ]; then
+	GETTY_ARGS="--noclear --skip-login --login-program /usr/bin/void-live-installer --autologin root"
+else
+	GETTY_ARGS="--noclear"
+fi
+BAUD_RATE=38400
+TERM_NAME=linux

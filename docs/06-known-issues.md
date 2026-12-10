@@ -58,8 +58,8 @@ repository.
   information.
 - Xwayland, so old X11 programs won't run.
 - `intel-ucode` and `wireless-regdb`.
-- JetBrains Mono in the font list (Void only ships it inside very large font
-  packs).
+- JetBrains Mono (Void only ships it inside very large font packs; there is
+  no font choice any more).
 - Size limits for home folders.
 
 ## Licence note

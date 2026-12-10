@@ -1,0 +1,5 @@
+# Live USB: a USB network or Bluetooth device plugged in later gets its
+# firmware too. void-live-firmware runs in the background (setsid -f), so udev
+# does not wait for it or kill it; it takes a lock, so the one run per
+# interface happen one after another, and the later ones find nothing missing.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", RUN+="/usr/bin/setsid -f /bin/sh -c '/usr/bin/void-live-firmware >>/var/log/live-firmware.log 2>&1'"

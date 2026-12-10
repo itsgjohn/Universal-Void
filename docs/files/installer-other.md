@@ -3,7 +3,7 @@
 ### `installer/README.md`
 - **What:** Markdown, the installer's technical reference.
 - **Does:** Lists every `VOID_…` variable the backend reads, the safety
-  rules, how the keyboard and font lists work, and how to add a step.
+  rules, how the keyboard list works, and how to add a step.
 - **Learn:** Nothing special.
 - **Related:** these docs (which are the friendly version).
 - **Easy change:** Keep it up to date when you add a variable or a step.
@@ -11,23 +11,10 @@
 ### `installer/build.zig`
 - **What:** Zig's build script (like a Makefile).
 - **Does:** Says how to compile the installer (`zig build`), how to run it
-  (`zig build run`) and the tests (`zig build test`). It also builds the font
-  list from `data/fonts.tsv` into the program.
+  (`zig build run`) and the tests (`zig build test`).
 - **Learn:** Zig's build system (only if you need to change it).
 - **Related:** `src/main.zig`, `src/tests.zig`.
 - **Easy change:** None needed.
-
-### `installer/data/fonts.tsv`
-- **What:** A table separated by tabs, with a comment header that explains
-  the columns.
-- **Does:** The fonts the Fonts screen offers: family name, Void package,
-  kind (sans, serif, mono…), which languages pre-select it, and whether it
-  starts selected. The ISO build also downloads every package listed here.
-- **Learn:** Nothing special. Just keep the tabs.
-- **Related:** `src/catalog.zig`, `src/fonts.zig`, `iso/guest-build.sh`.
-- **Easy change:** Add a font: copy a line, change it, and keep the tabs.
-  The Fonts tests compare against this list, so update the saved screens
-  afterwards.
 
 ### `installer/testdata/golden/`
 - **What:** Text files with saved screens (with their colour codes) and
@@ -40,7 +27,7 @@
 
 ### `installer/dev/test-backend.sh`
 - **What:** POSIX shell script.
-- **Does:** 36 checks of the functions in `backend/lib.sh`, plus checks that
+- **Does:** 83 checks of the functions in `backend/lib.sh`, plus checks that
   preflight refuses bad input. Uses scratch files only and never touches a
   disk. Run it with `sh` and with `SH=dash`.
 - **Learn:** POSIX sh.

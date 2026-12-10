@@ -14,7 +14,9 @@ installed system. It is the easiest part of the project to change.
   `installer/backend/hooks/50-install-packages.sh` (installs them),
   `installer/backend/hooks/60-configure.sh` (enables services).
 - **Easy change:** Add or remove lines. Check the name on
-  <https://voidlinux.org/packages/> first.
+  <https://voidlinux.org/packages/> first. The list holds the fonts
+  (`dejavu-fonts-ttf`, `noto-fonts-ttf`, `noto-fonts-emoji`) and the firmware
+  (`linux-firmware-nvidia` on top of what `linux-firmware` pulls in).
 
 ### `system/bin/snap`
 - **What:** A POSIX shell script, about 100 lines. Installed as
@@ -61,8 +63,8 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 - **What:** A POSIX shell script. It is every account's login shell.
 - **Does:** On screen 1, it loads your language settings, starts PipeWire
   (sound), WirePlumber and `void-automount`, then Mango. Mango starts
-  Noctalia. When Mango quits, you get fish. On other screens or over ssh, it
-  just runs fish (or sh).
+  Noctalia. When Mango quits, you get a shell. On other screens or over ssh, it
+  just runs sh (fish if installed).
 - **Learn:** POSIX sh, a little about Wayland sessions.
 - **Related:** `installer/backend/hooks/70-accounts.sh` (sets it as login
   shell), `void-automount`.
@@ -100,3 +102,57 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 - **Related:** `installer/iso/guest-build.sh` (uses the same URL to download
   Noctalia for the ISO).
 - **Easy change:** Add more `repository=<url>` lines, or more files like it.
+
+#### `files/etc/fonts/local.conf`
+- **What:** A static fontconfig file.
+- **Does:** Makes Noto Sans, Noto Serif and Noto Sans Mono the preferred
+  fonts, with DejaVu as the fallback. Every install gets these fonts; there
+  is no font choice in the installer.
+- **Learn:** fontconfig `<alias>` rules.
+- **Related:** `system/packages.txt`.
+- **Easy change:** Change the family names to prefer another font.
+
+#### `files/usr/bin/firmware-prune`
+- **What:** A POSIX shell script. `firmware-prune [-r ROOT] [-n] [--all]`.
+- **Does:** Deletes firmware under `/usr/lib/firmware` that only drivers of
+  **internal (PCI) hardware this machine doesn't have** use. A file belongs to
+  a driver if the driver declares it (`modinfo`) or if linux-firmware's
+  `WHENCE` file lists it under that driver (`fw_whence`); `fw_names` decides
+  which names are kept and which dropped. It keeps the
+  firmware of present devices, of every driver that can drive a USB device
+  (it may be plugged in later), of drivers with no PCI alias, and every file
+  no driver claims (CPU microcode, for example). It writes `noextract=` lines
+  to `/etc/xbps.d/90-firmware-prune.conf`, so a package update does not
+  unpack the pruned files again, and prints
+  `firmware-prune: pruned N files (X MiB), kept M`. `-n` only reports. The
+  script only parses arguments and acts on the lists `fw_prune_plan` writes.
+  `-r ROOT` works on a mounted system (the installer runs it on `/mnt`,
+  reading the hardware from the live system's `/sys`). `--all` removes the
+  conf and reinstalls every `linux-firmware*` package (needs a repository).
+- **Learn:** `modules.alias`, `modinfo`, xbps `noextract`.
+- **Related:** `files/usr/lib/void/firmware.sh`,
+  `installer/backend/hooks/60-configure.sh`, `dev/test-backend.sh` (fixture
+  tests), [../08-using-the-system.md](../08-using-the-system.md).
+- **Easy change:** None.
+
+#### `files/usr/lib/void/firmware.sh`
+- **What:** A POSIX shell library (functions only, no side effects).
+- **Does:** Shared by `firmware-prune` (installed system) and
+  `void-live-firmware` (live USB). Lists the present PCI/USB modaliases,
+  matches them against `modules.alias` to get driver modules, finds the
+  modules with a USB alias, lists a module's firmware with `modinfo`, and
+  normalises names (`.zst`/`.xz` suffixes, symlinks). The sysfs root and
+  `modinfo` can be overridden, which the fixture tests use.
+  `fw_whence` reads linux-firmware's `WHENCE` file (module-to-file pairs).
+  `fw_users` lists each module's users (the reverse of `modules.dep`, by
+  transitive dependency). `fw_classify ROOT VER PRESENT` gives every module
+  `keep` or `drop`: `drop` only for PCI-only modules whose devices are absent,
+  judged together with their users (it calls `fw_users` itself). `fw_names
+  ROOT VER PRESENT WHENCE` turns those classes into `keep`/`drop` firmware
+  names, from `modinfo` and from `WHENCE`, which `firmware-prune` uses.
+  `fw_prune_plan ROOT OUTDIR` runs the whole chain and writes the plain lists
+  `delete`, `restore`, `keep`, `drop` and `patterns` into OUTDIR; it fails if
+  ROOT has no kernel modules.
+- **Learn:** POSIX sh, modaliases.
+- **Related:** both scripts above.
+- **Easy change:** None.

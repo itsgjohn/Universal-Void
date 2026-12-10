@@ -4,7 +4,7 @@
 
 There is no graphical login screen. Log in on **screen 1** (the first text
 screen) and Mango with Noctalia starts by itself. When Mango quits, you get a
-fish shell. Logging in on any other screen (Ctrl+Alt+F2…) or over ssh gives a
+shell (`sh`; fish if you install it). Logging in on any other screen (Ctrl+Alt+F2…) or over ssh gives a
 normal shell.
 
 ## Disk layout
@@ -61,6 +61,30 @@ sudo rm /var/service/bluetoothd                # turn it off
 
 Turned on by the installer: `udevd dbus elogind polkitd NetworkManager
 usbmuxd zram grub-btrfs`.
+
+## Firmware
+
+The installer prunes firmware to save space (a few hundred MiB less than a
+plain install). It removes firmware only for **internal PCI hardware this
+machine doesn't have** (for example `amdgpu/` on an Intel laptop). It keeps
+firmware for the devices present, for every driver that can drive a USB
+device (so a Wi-Fi dongle still works), and for files no driver claims (CPU
+microcode). It ties files to drivers using the module declarations and
+linux-firmware's `WHENCE` file. When unsure, it keeps the file. The install
+log shows `firmware-prune: pruned N files (X MiB)`.
+`/etc/xbps.d/90-firmware-prune.conf` stops updates from unpacking the pruned
+files again.
+
+```sh
+sudo firmware-prune -n      # after a hardware change: show what would happen
+sudo firmware-prune         # prune again; restores files now needed
+sudo firmware-prune --all   # undo everything: removes the conf, reinstalls
+                            # every linux-firmware* package (needs a repo)
+```
+
+If you add an internal card (a new graphics card, say), run
+`sudo firmware-prune` once so its firmware comes back. Restoring needs a
+package repository, so be online.
 
 ## When something breaks
 

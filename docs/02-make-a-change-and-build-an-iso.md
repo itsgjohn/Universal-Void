@@ -214,7 +214,7 @@ export VOID_DISK=/dev/sda VOID_STRATEGY=whole VOID_WIPE_CONFIRMED=1 \
   VOID_USERNAME=me VOID_FULLNAME="Me" \
   VOID_PASSWORD_HASH="$(openssl passwd -6 mypassword)" VOID_ROOT_MODE=locked \
   VOID_OFFLINE_REPO=/run/initramfs/live/void/repo VOID_ONLINE=0 \
-  VOID_FONT_PACKAGES=dejavu-fonts-ttf VOID_DOTFILES_URL=
+  VOID_DOTFILES_URL=
 /usr/lib/void-installer/backend/void-install-backend 2>&1 | tee /tmp/install.log
 ```
 

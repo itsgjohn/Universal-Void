@@ -1,0 +1,8 @@
+#!/bin/sh
+# One-shot: unpack the firmware the network devices need (void-live-firmware),
+# then stay "up" doing nothing, so runit never starts it again. It runs beside
+# the installer on tty1 and blocks nothing; NetworkManager picks up a Wi-Fi
+# device by itself once its driver is reloaded with the firmware. The output
+# goes to the log, never to the console the installer draws on.
+/usr/bin/void-live-firmware >>/var/log/live-firmware.log 2>&1
+exec pause

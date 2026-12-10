@@ -1,0 +1,33 @@
+#!/bin/sh
+# void-install-backend: the install behind the installer TUI. Runs every hook
+# in backend/hooks in order; each runs in its own shell and stops the install
+# when it fails.
+#
+# The install choices arrive as VOID_* environment variables (see ../README.md).
+# Output is a plain log; "@@STEP <id>" lines advance the TUI's progress panel,
+# and a non-zero exit shows its failure screen.
+#
+# This partitions and formats disks: run it only on the live system or in a VM.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+if [ $# -ne 0 ]; then
+	echo "usage: ${0##*/} (no arguments; the choices come from VOID_* variables)" >&2
+	exit 2
+fi
+
+for hook in "$here"/hooks/[0-9][0-9]-*.sh; do
+	[ -f "$hook" ] || {
+		echo "no hooks found in $here/hooks" >&2
+		exit 1
+	}
+	status=0
+	sh "$hook" || status=$?
+	if [ "$status" -ne 0 ]; then
+		echo "${hook##*/} failed with status $status" >&2
+		exit "$status"
+	fi
+done
+
+echo "@@DONE"

@@ -1,0 +1,26 @@
+# Extra packages of the live USB, not of the installed system (that list is
+# system/packages.txt). One or more per line; "#" starts a comment.
+# void-mklive adds base-system and the kernel itself.
+
+# Disk tools for the backend (sfdisk, cfdisk, wipefs and lsblk come with
+# base-system's util-linux)
+btrfs-progs
+dosfstools
+
+# Network: Wi-Fi, the online check, and time zone detection
+NetworkManager
+dbus
+curl
+jq
+
+# Keyboard data for the keyboard step (console keymaps and XKB layouts), time
+# zones, and the hardware step's GPU line
+kbd
+xkeyboard-config
+tzdata
+pciutils
+
+# No linux-firmware packages (guest-build.sh keeps them out): they are in the
+# offline repository already, and void-live-firmware unpacks only what the
+# network devices need from there at boot. zstd and tar read the packages.
+zstd
