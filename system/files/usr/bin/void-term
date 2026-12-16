@@ -1,0 +1,124 @@
+#!/bin/sh
+# void-term [--choose]: what the terminal opens. Mango's terminal key runs
+# `foot -e void-term`; alt+ctrl+Return runs `foot -e void-term --choose`.
+#
+# The choices:
+#   cli    the cli box: your terminal tools (fish, tmux, helix, yazi...), with
+#          the whole system mounted as it is
+#   boxes  one of your boxes, picked from a list
+#   host   a plain bash on this computer, outside any box
+# A default, when one is set, opens straight away; --choose always shows the
+# choices. Typing "d" and a number (d1) opens that choice and makes it the
+# default; "c" clears the default. The default is kept in
+# ${XDG_CONFIG_HOME:-~/.config}/void-term/default as one line: cli, host, or
+# box:NAME.
+set -u
+
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/void-term
+default_file=$conf/default
+
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+# host: a plain login-less bash here.
+open_host() {
+    if have bash; then
+        exec bash
+    fi
+    exec sh
+}
+
+# open_box TEMPLATE NAME: enter the box NAME, making it from TEMPLATE the
+# first time (boxes TEMPLATE NAME makes a box, boxes enter NAME opens it).
+open_box() {
+    if ! have boxes; then
+        echo "boxes is not installed." >&2
+        return 1
+    fi
+    if ! podman container exists "$2" 2>/dev/null; then
+        echo "Making the $1 box '$2'..." >&2
+        boxes "$1" "$2" || return 1
+    fi
+    exec boxes enter "$2"
+}
+
+# list_boxes: your boxes, one name per line.
+list_boxes() {
+    if have podman; then
+        podman ps -a --filter label=boxes.manager=boxes --format '{{.Names}}' 2>/dev/null
+    fi
+}
+
+# open CHOICE: open cli, host or box:NAME; returns only when that failed.
+open() {
+    case $1 in
+    cli) open_box cli cli ;;
+    host) open_host ;;
+    box:?*) open_box cli "${1#box:}" ;;
+    *) return 1 ;;
+    esac
+}
+
+remember() {
+    mkdir -p "$conf" && printf '%s\n' "$1" >"$default_file"
+}
+
+# pick_box: asks for one of the boxes and prints box:NAME.
+pick_box() {
+    names=$(list_boxes)
+    if [ -z "$names" ]; then
+        echo "You have no boxes yet. Make one with: boxes TEMPLATE NAME" >&2
+        return 1
+    fi
+    i=0
+    printf '%s\n' "$names" | while IFS= read -r n; do
+        i=$((i + 1))
+        printf '  %d) %s\n' "$i" "$n" >&2
+    done
+    printf 'Box number: ' >&2
+    read -r n || return 1
+    case $n in
+    '' | *[!0-9]*) return 1 ;;
+    esac
+    pick=$(printf '%s\n' "$names" | sed -n "${n}p")
+    [ -n "$pick" ] || return 1
+    echo "box:$pick"
+}
+
+menu() {
+    cur=$(cat "$default_file" 2>/dev/null)
+    while :; do
+        printf '\nOpen:\n'
+        printf '  1) cli    your terminal tools\n'
+        printf '  2) boxes  one of your boxes\n'
+        printf '  3) host   plain bash on this computer\n'
+        printf 'Default: %s   (d1/d2/d3 opens and sets it, c clears it)\n' "${cur:-none}"
+        printf '> '
+        read -r ans || exit 0
+        set_default=0
+        case $ans in
+        d?*) set_default=1 && ans=${ans#d} ;;
+        c)
+            rm -f "$default_file"
+            cur=
+            continue
+            ;;
+        esac
+        case $ans in
+        1) choice=cli ;;
+        2) choice=$(pick_box) || continue ;;
+        3) choice=host ;;
+        *) continue ;;
+        esac
+        [ "$set_default" = 0 ] || remember "$choice"
+        open "$choice"
+        echo "That did not open." >&2
+    done
+}
+
+if [ "${1:-}" != --choose ] && [ -r "$default_file" ]; then
+    open "$(cat "$default_file")"
+    echo "The default did not open; choose another." >&2
+fi
+menu

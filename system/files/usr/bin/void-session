@@ -1,7 +1,8 @@
 #!/bin/sh
 # void-session: the login shell of the installer's accounts. On tty1 it starts
 # the desktop (Mango, which starts Noctalia); anywhere else, or when Mango
-# exits, it is an ordinary login shell (fish when installed, else sh).
+# exits, it is an ordinary login shell (bash, else sh). The terminal tools
+# (fish, tmux, helix...) live in the boxes, not on the host.
 set -eu
 
 # The system language. Login does not set it for this shell, and without it the
@@ -14,8 +15,8 @@ if [ -r /etc/locale.conf ]; then
 fi
 
 fallback_shell() {
-    if [ -x /usr/bin/fish ]; then
-        exec /usr/bin/fish -l
+    if [ -x /bin/bash ]; then
+        exec /bin/bash -l
     fi
     exec /bin/sh -l
 }
@@ -31,8 +32,8 @@ if [ "${1:-}" = "--session" ]; then
     export XDG_SESSION_TYPE=wayland
     export XDG_SESSION_DESKTOP=mango
     export XDG_CURRENT_DESKTOP=mango
-    if [ -x /usr/bin/fish ]; then
-        export SHELL=/usr/bin/fish
+    if [ -x /bin/bash ]; then
+        export SHELL=/bin/bash
     fi
     export WLR_RENDERER_ALLOW_SOFTWARE=1
 

@@ -1,0 +1,882 @@
+#!/bin/sh
+# boxes - per-user Podman boxes made from templates (POSIX sh)
+#
+# Usage:
+#   boxes <template> <name> [-p HOST:BOX]...   make a box from a template
+#   boxes enter <name>                          open a shell in a box
+#   boxes run <name> <command...>               run one command in a box
+#   boxes list                                  list your boxes
+#   boxes rm <name>                             remove a box (your files stay)
+#   boxes templates                             list the templates you can use
+#   boxes upgrade <name>                        pull the newer image and remake the box
+#   boxes start [name...]                       run at login: start boxes, reconnect sockets
+#   boxes export <name> <app>                   add a box's app to your app menu
+#   boxes export-bin <name> <command>           make a box's command runnable on the host
+#   boxes unexport <name> <app-or-command>      remove an exported app or command
+#   boxes help                                  show this text
+#
+# Templates are <name>.box files. A file in a later folder replaces one with
+# the same name in an earlier folder:
+#   <share>/templates  ->  /etc/boxes/templates  ->  ~/.config/boxes/templates
+# Images come from boxes.conf, read in the same order. See README.md.
+
+set -eu
+
+USER="${USER:-$(id -un)}"
+UID_=$(id -u)
+GID_=$(id -g)
+RT="${XDG_RUNTIME_DIR:-/run/user/$UID_}"
+HOST_BUS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$RT/bus}"
+WL="${WAYLAND_DISPLAY:-wayland-0}"
+NL='
+'
+
+SELF_DIR=$(cd "$(dirname "$0")" && pwd -P)
+SELF="$SELF_DIR/$(basename "$0")"
+
+# Where the shipped templates, helpers and boxes.conf live: next to this
+# script when run from the repository, <prefix>/share/boxes when installed.
+if [ -n "${BOXES_SHARE:-}" ]; then
+  SHARE_DIR=$BOXES_SHARE
+elif [ -d "$SELF_DIR/templates" ]; then
+  SHARE_DIR=$SELF_DIR
+elif [ -d "$SELF_DIR/../share/boxes" ]; then
+  SHARE_DIR=$(cd "$SELF_DIR/../share/boxes" && pwd -P)
+else
+  SHARE_DIR=/usr/local/share/boxes
+fi
+SYS_DIR="${BOXES_SYSCONF:-/etc/boxes}"
+USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/boxes"
+
+HOST_FIFO="$RT/boxes-host.fifo"
+REQ_DIR="$RT/boxes-req"
+PROXY_DIR="$RT/boxes"
+
+# Words that are commands, so no template can have them as its name.
+RESERVED="enter run list rm templates upgrade start export export-bin unexport help host-daemon"
+
+die()  { echo "boxes: $*" >&2; exit 1; }
+warn() { echo "boxes: warning: $*" >&2; }
+note() { echo ">> $*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+nap() { sleep 0.1 2>/dev/null || sleep 1; }
+
+# ------------------------------------------------------------ small helpers
+
+# trim <text> -> REPLY without leading and trailing spaces and tabs
+trim() {
+  REPLY=$1
+  REPLY=${REPLY#"${REPLY%%[![:space:]]*}"}
+  REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
+}
+
+# replace_all <text> <find> <with> -> REPLY
+replace_all() {
+  _ra_s=$1 _ra_r=
+  while :; do
+    case $_ra_s in
+      *"$2"*) _ra_r=$_ra_r${_ra_s%%"$2"*}$3; _ra_s=${_ra_s#*"$2"} ;;
+      *) break ;;
+    esac
+  done
+  REPLY=$_ra_r$_ra_s
+}
+
+# expand <value> -> REPLY with $HOME, $USER, $UID, $XDG_RUNTIME_DIR and a
+# leading ~ filled in. Nothing else is expanded and nothing is run.
+# shellcheck disable=SC2016,SC2088 # the quoted text is matched, not run
+expand() {
+  REPLY=$1
+  case $REPLY in "~") REPLY=$HOME ;; "~/"*) REPLY=$HOME/${REPLY#"~/"} ;; esac
+  replace_all "$REPLY" '${XDG_RUNTIME_DIR}' "$RT"; replace_all "$REPLY" '$XDG_RUNTIME_DIR' "$RT"
+  replace_all "$REPLY" '${HOME}' "$HOME";          replace_all "$REPLY" '$HOME' "$HOME"
+  replace_all "$REPLY" '${USER}' "$USER";          replace_all "$REPLY" '$USER' "$USER"
+  replace_all "$REPLY" '${UID}' "$UID_";           replace_all "$REPLY" '$UID' "$UID_"
+}
+
+# to_bool <value> <where> -> REPLY yes|no
+to_bool() {
+  case $1 in
+    yes|true|on|1) REPLY=yes ;;
+    no|false|off|0) REPLY=no ;;
+    *) die "$2: '$1' should be yes or no" ;;
+  esac
+}
+
+valid_name() {
+  case $1 in
+    ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
+  esac
+  return 0
+}
+
+is_reserved() {
+  for _r in $RESERVED; do [ "$1" = "$_r" ] && return 0; done
+  return 1
+}
+
+# ------------------------------------------------------------ key = value files
+
+# kv_line <line> <file:line> -> KEY, VAL; returns 1 for blank and comment lines
+kv_line() {
+  trim "$1"
+  case $REPLY in ''|'#'*) return 1 ;; esac
+  case $REPLY in *=*) ;; *) die "$2: expected 'key = value'" ;; esac
+  _kv=$REPLY
+  trim "${_kv%%=*}"; KEY=$REPLY
+  trim "${_kv#*=}";  VAL=$REPLY
+  [ -n "$KEY" ] || die "$2: missing key before '='"
+  return 0
+}
+
+# conf_file_get <file> <key> -> FOUND (last value); returns 1 if the key is absent
+conf_file_get() {
+  [ -f "$1" ] || return 1
+  _cf_hit=1 _cf_ln=0 FOUND=
+  while IFS= read -r _cf_line || [ -n "$_cf_line" ]; do
+    _cf_ln=$((_cf_ln + 1))
+    kv_line "$_cf_line" "$1:$_cf_ln" || continue
+    if [ "$KEY" = "$2" ]; then FOUND=$VAL; _cf_hit=0; fi
+  done < "$1"
+  return $_cf_hit
+}
+
+# conf_get <key> -> REPLY, from boxes.conf: shipped, then /etc, then yours.
+# A later file wins. A plain 'image' line in a file also clears the image.<t>
+# lines of the files before it, so one 'image' line switches every template.
+conf_get() {
+  _cg=
+  for _cg_layer in share sys user; do
+    case $_cg_layer in
+      share) _cg_f=$SHARE_DIR/boxes.conf ;;
+      sys)   _cg_f=$SYS_DIR/boxes.conf ;;
+      user)  _cg_f=$USER_DIR/boxes.conf ;;
+    esac
+    [ -f "$_cg_f" ] || continue
+    case $1 in image.*) if conf_file_get "$_cg_f" image; then _cg=; fi ;; esac
+    if conf_file_get "$_cg_f" "$1"; then _cg=$FOUND; fi
+  done
+  REPLY=$_cg
+}
+
+# ------------------------------------------------------------ templates
+
+reset_template() {
+  T_image='' T_network=host T_host=no T_wayland=no T_sound=no T_gpu=no T_fonts=no T_dbus=none
+  T_mounts='' T_devices='' T_ports='' T_envs='' T_helpers='' T_flags='' T_root='' T_files=''
+}
+
+# template_file <name> [first-layer] -> REPLY (path), LAYER
+# Layer 1 is yours, 2 is /etc, 3 is shipped; the lowest number found wins.
+template_file() {
+  _tf_i=1
+  for _tf_d in "$USER_DIR/templates" "$SYS_DIR/templates" "$SHARE_DIR/templates"; do
+    if [ "$_tf_i" -ge "${2:-1}" ] && [ -f "$_tf_d/$1.box" ]; then
+      REPLY=$_tf_d/$1.box LAYER=$_tf_i
+      return 0
+    fi
+    _tf_i=$((_tf_i + 1))
+  done
+  return 1
+}
+
+# parse_template <file> from|apply
+#   from:  REPLY = the file's 'from' value (empty if none)
+#   apply: add the file's settings to the T_ variables
+parse_template() {
+  _pt_ln=0 _pt_from=
+  while IFS= read -r _pt_line || [ -n "$_pt_line" ]; do
+    _pt_ln=$((_pt_ln + 1))
+    _pt_at="$1:$_pt_ln"
+    kv_line "$_pt_line" "$_pt_at" || continue
+    if [ "$2" = from ]; then
+      if [ "$KEY" = from ]; then _pt_from=$VAL; fi
+      continue
+    fi
+    expand "$VAL"; _pt_v=$REPLY
+    [ -n "$_pt_v" ] || die "$_pt_at: '$KEY' has no value"
+    case $KEY in
+      from) ;;
+      image)   T_image=$_pt_v ;;
+      network)
+        case $_pt_v in host|boxes|none) T_network=$_pt_v ;;
+          *) die "$_pt_at: network should be host, boxes or none" ;; esac ;;
+      dbus)
+        case $_pt_v in full|filtered|none) T_dbus=$_pt_v ;;
+          *) die "$_pt_at: dbus should be full, filtered or none" ;; esac ;;
+      host)    to_bool "$_pt_v" "$_pt_at"; T_host=$REPLY ;;
+      wayland) to_bool "$_pt_v" "$_pt_at"; T_wayland=$REPLY ;;
+      sound)   to_bool "$_pt_v" "$_pt_at"; T_sound=$REPLY ;;
+      gpu)     to_bool "$_pt_v" "$_pt_at"; T_gpu=$REPLY ;;
+      fonts)   to_bool "$_pt_v" "$_pt_at"; T_fonts=$REPLY ;;
+      mount)   T_mounts=$T_mounts$_pt_v$NL ;;
+      device)  T_devices=$T_devices$_pt_v$NL ;;
+      port)    T_ports=$T_ports$_pt_v$NL ;;
+      env)
+        case $_pt_v in [A-Za-z_]*=*) ;; *) die "$_pt_at: env should be NAME=value" ;; esac
+        T_envs=$T_envs$_pt_v$NL ;;
+      helper)
+        valid_name "$_pt_v" || die "$_pt_at: bad helper name '$_pt_v'"
+        [ -f "$SHARE_DIR/helpers/$_pt_v" ] || die "$_pt_at: no helper '$_pt_v' in $SHARE_DIR/helpers"
+        T_helpers="$T_helpers $_pt_v" ;;
+      flag)    T_flags=$T_flags$_pt_v$NL ;;
+      *) die "$_pt_at: unknown key '$KEY'" ;;
+    esac
+  done < "$1"
+  if [ "$2" = from ]; then REPLY=$_pt_from; fi
+}
+
+# load_template <name> [first-layer] [depth]: fills the T_ variables.
+# 'from = x' loads x first. A file that starts from its own name (for
+# example your cli.box with 'from = cli') builds on the one below it.
+load_template() {
+  set -- "$1" "${2:-1}" "${3:-0}"
+  [ "$3" -lt 10 ] || die "template '$1': too many 'from' steps"
+  template_file "$1" "$2" || return 1
+  set -- "$1" "$REPLY" "$LAYER" "$3"        # name file layer depth
+  parse_template "$2" from
+  if [ -n "$REPLY" ]; then
+    _lt_from=$REPLY _lt_min=1
+    if [ "$_lt_from" = "$1" ]; then _lt_min=$(($3 + 1)); fi
+    load_template "$_lt_from" "$_lt_min" "$(($4 + 1))" \
+      || die "$2: no template '$_lt_from' to start from"
+  else
+    T_root=$1
+  fi
+  T_files="$T_files$2$NL"
+  parse_template "$2" apply
+}
+
+# use_template <name>: reset, load and check a template, or stop
+use_template() {
+  valid_name "$1" || die "bad template name '$1'"
+  is_reserved "$1" && die "'$1' is a boxes command, not a template"
+  reset_template
+  load_template "$1" || die "no template '$1' (see: boxes templates)"
+}
+
+# resolve_image <template> -> REPLY
+# Order: image.<template> in boxes.conf, then the template's own image line,
+# then image.<first template in its 'from' chain>, then plain 'image'.
+resolve_image() {
+  conf_get "image.$1"
+  if [ -z "$REPLY" ] && [ -n "$T_image" ]; then REPLY=$T_image; fi
+  if [ -z "$REPLY" ] && [ "$T_root" != "$1" ]; then conf_get "image.$T_root"; fi
+  if [ -z "$REPLY" ]; then conf_get image; fi
+  case $REPLY in
+    ''|none) die "no image is set for template '$1'. Set 'image.$1 = <image>' or 'image = <image>' in $USER_DIR/boxes.conf" ;;
+  esac
+}
+
+# ------------------------------------------------------------ podman flags
+# Flags are collected one per line in FLAGS (POSIX sh has no arrays).
+
+FLAGS=
+add() { for _a in "$@"; do FLAGS="$FLAGS$_a$NL"; done; }
+
+add_mount() { # <spec from a 'mount' line>
+  _am_src=${1%%:*} _am_rest=
+  case $1 in *:*) _am_rest=${1#*:} ;; esac
+  _am_dst=$_am_src _am_opt=
+  case $_am_rest in
+    '') ;;
+    /*) _am_dst=${_am_rest%%:*}
+        case $_am_rest in *:*) _am_opt=${_am_rest#*:} ;; esac ;;
+    *)  _am_opt=$_am_rest ;;
+  esac
+  case $_am_src in /*) ;; *) die "mount '$1': the path must start with / (or ~ or \$HOME)" ;; esac
+  if [ ! -e "$_am_src" ]; then
+    warn "skipping mount $_am_src: it does not exist yet (remake the box once it does)"
+    return 0
+  fi
+  # folders follow new mounts below them (disks and phones plugged in later)
+  if [ -d "$_am_src" ]; then
+    case ",$_am_opt," in *,rslave,*|*,slave,*|*,rshared,*|*,shared,*|*,private,*|*,rprivate,*) ;;
+      *) _am_opt=${_am_opt:+$_am_opt,}rslave ;; esac
+  fi
+  add -v "$_am_src:$_am_dst${_am_opt:+:$_am_opt}"
+}
+
+add_device() { # <path, may hold * >
+  case $1 in
+    *'*'*|*'?'*)
+      _ad_any=0
+      for _ad in $1; do
+        if [ -e "$_ad" ]; then add --device "$_ad"; _ad_any=1; fi
+      done
+      [ "$_ad_any" = 1 ] || warn "no device matches $1" ;;
+    *)
+      if [ -e "$1" ]; then add --device "$1"
+      else warn "device $1 is missing on this computer, skipping it"; fi ;;
+  esac
+}
+
+# NVIDIA: only when the host has the driver loaded; nothing otherwise.
+NV_DIR=/usr/lib64/boxes-nvidia
+nvidia_flags() {
+  [ -r /proc/driver/nvidia/version ] || return 0
+  # A CDI spec from nvidia-container-toolkit does everything for us.
+  for _nv in /etc/cdi/nvidia*.yaml /etc/cdi/nvidia*.json /var/run/cdi/nvidia*.yaml /var/run/cdi/nvidia*.json; do
+    if [ -f "$_nv" ]; then add --device nvidia.com/gpu=all; return 0; fi
+  done
+  for _nv in /dev/nvidia*; do
+    if [ -c "$_nv" ]; then add --device "$_nv"; fi
+  done
+  if [ -d /dev/nvidia-caps ]; then
+    for _nv in /dev/nvidia-caps/*; do
+      if [ -c "$_nv" ]; then add --device "$_nv"; fi
+    done
+  fi
+  # The driver's 64-bit libraries, read-only, under their library names.
+  _nv_libs=$(nvidia_libs)
+  if [ -n "$_nv_libs" ]; then
+    _old_ifs=$IFS; IFS=$NL
+    for _nv in $_nv_libs; do
+      add -v "${_nv#*=}:$NV_DIR/${_nv%%=*}:ro"
+    done
+    IFS=$_old_ifs
+    add -e "LD_LIBRARY_PATH=$NV_DIR"
+  fi
+  for _nv in /usr/share/vulkan/icd.d/nvidia_icd.json /etc/vulkan/icd.d/nvidia_icd.json; do
+    if [ -f "$_nv" ]; then add -v "$_nv:/usr/share/vulkan/icd.d/nvidia_icd.json:ro"; break; fi
+  done
+  for _nv in /usr/share/glvnd/egl_vendor.d/*nvidia*.json; do
+    if [ -f "$_nv" ]; then add -v "$_nv:$_nv:ro"; fi
+  done
+  for _nv in /usr/share/egl/egl_external_platform.d/*nvidia*.json; do
+    if [ -f "$_nv" ]; then add -v "$_nv:$_nv:ro"; fi
+  done
+  for _nv in /usr/lib/gbm/nvidia-drm_gbm.so /usr/lib64/gbm/nvidia-drm_gbm.so /usr/lib/x86_64-linux-gnu/gbm/nvidia-drm_gbm.so; do
+    if [ -e "$_nv" ]; then add -v "$(readlink -f "$_nv"):/usr/lib64/gbm/nvidia-drm_gbm.so:ro"; break; fi
+  done
+  for _nv in nvidia-smi nvidia-debugdump; do
+    if have "$_nv"; then add -v "$(command -v "$_nv"):/usr/bin/$_nv:ro"; fi
+  done
+}
+
+# prints "soname=/real/path" for each NVIDIA driver library on the host
+nvidia_libs() {
+  _nl_re='^(libnvidia-|libcuda|libnvcuvid|libnvoptix|libEGL_nvidia|libGLX_nvidia|libGLESv1_CM_nvidia|libGLESv2_nvidia|libvdpau_nvidia)'
+  if have ldconfig; then
+    ldconfig -p 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) (\([^)]*\)) => \(.*\)$/\1 \2 \3/p' |
+      while read -r _nl_so _nl_arch _nl_path; do
+        case $_nl_arch in *x86-64*|*aarch64*|*64bit*) ;; *) continue ;; esac
+        printf '%s\n' "$_nl_so" | grep -Eq "$_nl_re" || continue
+        printf '%s=%s\n' "$_nl_so" "$(readlink -f "$_nl_path")"
+      done | sort -u -t= -k1,1
+  else
+    for _nl_d in /usr/lib64 /usr/lib /usr/lib/x86_64-linux-gnu; do
+      [ -d "$_nl_d" ] || continue
+      for _nl_path in "$_nl_d"/lib*.so.*; do
+        [ -e "$_nl_path" ] || continue
+        _nl_so=${_nl_path##*/}
+        printf '%s\n' "$_nl_so" | grep -Eq "$_nl_re" || continue
+        printf '%s=%s\n' "$_nl_so" "$(readlink -f "$_nl_path")"
+      done
+    done | sort -u -t= -k1,1
+  fi
+}
+
+# build_flags <template> <name> <extra ports, one per line>: fills FLAGS
+build_flags() {
+  FLAGS=
+  _bf_ports="$T_ports$3"
+  add --name "$2" --hostname "$2" \
+      --label boxes.manager=boxes \
+      --label "boxes.template=$1" \
+      --userns=keep-id \
+      --group-add keep-groups \
+      --security-opt label=disable \
+      --ulimit host \
+      -v "$HOME:$HOME" \
+      -e "HOME=$HOME" \
+      -e "USER=$USER" \
+      -e "LANG=${LANG:-en_US.UTF-8}" \
+      -e "BOXES_NAME=$2" \
+      -w "$HOME"
+  if [ -e /etc/localtime ]; then add -v /etc/localtime:/etc/localtime:ro; fi
+
+  # network and ports
+  case $T_network in
+    host)
+      add --network host
+      if [ -n "$_bf_ports" ]; then
+        warn "this box uses the host's network, so its ports are already on the host; ignoring the port settings"
+        _bf_ports=
+      fi ;;
+    boxes)
+      podman network exists boxes || podman network create boxes >/dev/null
+      add --network boxes ;;
+    none) add --network none ;;
+  esac
+  _old_ifs=$IFS; IFS=$NL
+  for _bf_p in $_bf_ports; do add -p "$_bf_p"; done
+  IFS=$_old_ifs
+
+  if [ "$T_host" = yes ]; then
+    # the whole host: its / at /run/host, the rest at the real paths
+    add --privileged --pid host \
+        -v /:/run/host:rslave \
+        -v /tmp:/tmp:rslave \
+        -v "$RT:$RT:rslave" \
+        -e "XDG_RUNTIME_DIR=$RT" \
+        --label boxes.runtime=host
+    # podman needs /dev/mqueue on the host to share its IPC
+    if [ -d /dev/mqueue ]; then add --ipc host; fi
+    for _bf_d in /media /mnt /run/media; do
+      if [ -d "$_bf_d" ]; then add -v "$_bf_d:$_bf_d:rslave"; fi
+    done
+    if [ "$T_wayland" = yes ]; then
+      if [ -n "${WAYLAND_DISPLAY:-}" ]; then add -e "WAYLAND_DISPLAY=$WAYLAND_DISPLAY"; fi
+      if [ -n "${DISPLAY:-}" ]; then add -e "DISPLAY=$DISPLAY"; fi
+    fi
+    case $T_dbus in
+      full)     add -e "DBUS_SESSION_BUS_ADDRESS=$HOST_BUS" ;;
+      filtered) add -e "DBUS_SESSION_BUS_ADDRESS=unix:path=$PROXY_DIR/$2.bus" ;;
+    esac
+  else
+    # a private runtime folder, with only the sockets the template asks for
+    add -e XDG_RUNTIME_DIR=/tmp/run --label boxes.runtime=private
+    if [ "$T_wayland" = yes ]; then
+      add -e "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-wayland}"
+      if [ -n "${XDG_CURRENT_DESKTOP:-}" ]; then add -e "XDG_CURRENT_DESKTOP=$XDG_CURRENT_DESKTOP"; fi
+      if [ -S "$RT/$WL" ]; then
+        add -e "WAYLAND_DISPLAY=$WL" -v "$RT/$WL:/tmp/run/$WL"
+      else
+        warn "no Wayland socket at $RT/$WL: make this box from inside your desktop session to get windows"
+      fi
+      if [ -d /tmp/.X11-unix ] && [ -n "${DISPLAY:-}" ]; then
+        add -e "DISPLAY=$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix:ro
+      fi
+    fi
+    if [ "$T_sound" = yes ]; then
+      if [ -S "$RT/pipewire-0" ]; then add -v "$RT/pipewire-0:/tmp/run/pipewire-0"; fi
+      if [ -S "$RT/pulse/native" ]; then
+        add -v "$RT/pulse/native:/tmp/run/pulse/native" -e PULSE_SERVER=unix:/tmp/run/pulse/native
+      fi
+      if [ ! -S "$RT/pipewire-0" ] && [ ! -S "$RT/pulse/native" ]; then
+        warn "no PipeWire or Pulse socket in $RT: this box will have no sound"
+      fi
+    fi
+    case $T_dbus in
+      full)
+        add -v "${HOST_BUS#unix:path=}:/tmp/run/bus" -e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus ;;
+      filtered)
+        if have xdg-dbus-proxy; then
+          start_proxy "$2"
+          add -v "$PROXY_DIR/$2.bus:/tmp/run/bus" -e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus
+        else
+          warn "xdg-dbus-proxy is not on the host: no notifications, tray icons or portals in this box"
+        fi ;;
+    esac
+  fi
+  add --label "boxes.dbus=$T_dbus"
+
+  if [ "$T_gpu" = yes ]; then
+    if [ -e /dev/dri ]; then add --device /dev/dri; fi
+    nvidia_flags
+  fi
+  if [ "$T_fonts" = yes ]; then
+    # read-only host fonts and icons; /usr/local/share is searched by default
+    if [ -d /usr/share/fonts ]; then add -v /usr/share/fonts:/usr/local/share/fonts:ro; fi
+    if [ -d /usr/share/icons ]; then add -v /usr/share/icons:/usr/local/share/icons:ro; fi
+  fi
+
+  _old_ifs=$IFS; IFS=$NL
+  for _bf_x in $T_mounts;  do IFS=$_old_ifs; add_mount "$_bf_x"; IFS=$NL; done
+  for _bf_x in $T_devices; do IFS=$_old_ifs; add_device "$_bf_x"; IFS=$NL; done
+  for _bf_x in $T_envs;    do add -e "$_bf_x"; done
+  for _bf_x in $T_flags;   do add "$_bf_x"; done
+  IFS=$_old_ifs
+
+  # what 'boxes upgrade' and 'boxes start' need to know later
+  _bf_extra=$(printf '%s' "$3" | tr '\n' ',')
+  add --label "boxes.ports=${_bf_extra%,}" --label "boxes.helpers=${T_helpers# }"
+}
+
+# ------------------------------------------------------------ running boxes
+
+box_exists() { podman container exists "$1"; }
+
+label() { # <box> <label> -> printed value
+  podman inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null | sed 's/^<no value>$//'
+}
+
+is_box() { box_exists "$1" && [ "$(label "$1" boxes.manager)" = boxes ]; }
+
+need_box() {
+  valid_name "$1" || die "bad box name '$1'"
+  is_box "$1" || die "no box named '$1' (see: boxes list)"
+}
+
+# Filtered D-Bus for one box: portals, notifications, tray icons, media keys.
+start_proxy() { # <box>
+  have xdg-dbus-proxy || return 0
+  mkdir -p "$PROXY_DIR"; chmod 700 "$PROXY_DIR"
+  _sp_sock=$PROXY_DIR/$1.bus
+  pkill -u "$UID_" -f "^xdg-dbus-proxy [^ ]* $_sp_sock " 2>/dev/null || true
+  rm -f "$_sp_sock"
+  setsid xdg-dbus-proxy "$HOST_BUS" "$_sp_sock" --filter \
+    --talk=org.freedesktop.portal.Desktop \
+    --talk=org.freedesktop.portal.Documents \
+    --talk=org.freedesktop.Notifications \
+    --talk=org.kde.StatusNotifierWatcher \
+    --own='org.kde.*' \
+    --own='org.mpris.MediaPlayer2.*' \
+    </dev/null >/dev/null 2>&1 &
+  _sp_i=0
+  while [ "$_sp_i" -lt 50 ]; do
+    if [ -S "$_sp_sock" ]; then return 0; fi
+    nap; _sp_i=$((_sp_i + 1))
+  done
+  die "the D-Bus proxy for '$1' did not start"
+}
+
+stop_proxy() { # <box>
+  pkill -u "$UID_" -f "^xdg-dbus-proxy [^ ]* $PROXY_DIR/$1.bus " 2>/dev/null || true
+  rm -f "$PROXY_DIR/$1.bus"
+}
+
+# A private runtime folder owned by you, made again at every start.
+fix_runtime() { # <box>
+  if [ "$(label "$1" boxes.runtime)" = private ]; then
+    podman exec -u 0 "$1" sh -c "mkdir -p /tmp/run && chown $UID_:$GID_ /tmp/run && chmod 700 /tmp/run"
+  fi
+}
+
+# start_box <box>: start it (restart if running) with fresh sockets
+start_box() {
+  if [ "$(label "$1" boxes.dbus)" = filtered ] && [ "$(label "$1" boxes.runtime)" = private ]; then
+    start_proxy "$1"
+  fi
+  if [ "$(podman inspect -f '{{.State.Running}}' "$1")" = true ]; then
+    podman restart -t 2 "$1" >/dev/null
+  else
+    podman start "$1" >/dev/null
+  fi
+  fix_runtime "$1"
+  case " $(label "$1" boxes.helpers) " in *" on-host "*) start_host_helper ;; esac
+}
+
+ensure_running() { # <box>
+  need_box "$1"
+  if [ "$(podman inspect -f '{{.State.Running}}' "$1")" != true ]; then
+    start_box "$1"
+  else
+    case " $(label "$1" boxes.helpers) " in
+      *" on-host "*) if [ ! -p "$HOST_FIFO" ]; then start_host_helper; fi ;;
+    esac
+  fi
+}
+
+# ------------------------------------------------------------ on-host
+# `on-host cmd...` inside a box writes the command to a request folder in
+# $XDG_RUNTIME_DIR, sends its id through a FIFO, and connects to a socket.
+# `boxes host-daemon` on the host runs it on a real terminal through socat,
+# so sudo can ask for your password, and passes the exit code back.
+# Only boxes with the host's runtime folder (host = yes) can reach the FIFO.
+
+host_daemon() {
+  mkdir -p "$REQ_DIR"; chmod 700 "$REQ_DIR"
+  rm -f "$HOST_FIFO"
+  mkfifo -m 600 "$HOST_FIFO"
+  trap 'rm -f "$HOST_FIFO"; exit 0' INT TERM HUP
+  while :; do
+    while read -r _hd_id; do
+      case $_hd_id in ''|*[!A-Za-z0-9]*) continue ;; esac
+      _hd_d=$REQ_DIR/$_hd_id
+      if [ -f "$_hd_d/run" ]; then
+        _hd_echo=1
+        if [ -f "$_hd_d/noecho" ]; then _hd_echo=0; fi
+        socat UNIX-LISTEN:"$_hd_d/sock",mode=600 \
+          EXEC:"/bin/sh $_hd_d/run",pty,setsid,ctty,stderr,sigint,sane,echo=$_hd_echo \
+          </dev/null >/dev/null 2>&1 &
+      fi
+    done < "$HOST_FIFO"
+  done
+}
+
+start_host_helper() {
+  if ! have socat; then
+    warn "socat is not on the host: 'on-host' won't work in your boxes"
+    return 0
+  fi
+  pkill -u "$UID_" -f "$SELF host-daemon" 2>/dev/null || true
+  setsid "$SELF" host-daemon </dev/null >/dev/null 2>&1 &
+  _sh_i=0
+  while [ "$_sh_i" -lt 50 ]; do
+    if [ -p "$HOST_FIFO" ]; then return 0; fi
+    nap; _sh_i=$((_sh_i + 1))
+  done
+  warn "the on-host helper did not start: 'on-host' won't work"
+}
+
+# ------------------------------------------------------------ commands
+
+# create_box <template> <name> <ports, one per line>
+create_box() {
+  _cb_t=$1 _cb_n=$2 _cb_ports=$3
+  valid_name "$_cb_n" || die "bad box name '$_cb_n' (use letters, digits, '.', '_' and '-')"
+  use_template "$_cb_t"
+  box_exists "$_cb_n" && die "a container named '$_cb_n' already exists (boxes rm $_cb_n, or pick another name)"
+  resolve_image "$_cb_t"; _cb_img=$REPLY
+
+  if [ "$T_host" = no ] && [ "$T_dbus" = full ] && [ ! -S "${HOST_BUS#unix:path=}" ]; then
+    warn "no session D-Bus socket at ${HOST_BUS#unix:path=}"
+    T_dbus=none
+  fi
+
+  note "making '$_cb_n' from template '$_cb_t' ($_cb_img)"
+  if ! podman image exists "$_cb_img"; then podman pull "$_cb_img"; fi
+
+  build_flags "$_cb_t" "$_cb_n" "$_cb_ports"
+  _old_ifs=$IFS; IFS=$NL; set -f
+  # shellcheck disable=SC2086 # FLAGS holds one argument per line
+  set -- $FLAGS
+  set +f; IFS=$_old_ifs
+
+  podman create "$@" "$_cb_img" sleep infinity >/dev/null
+  if ! setup_box "$_cb_n"; then
+    podman rm -f "$_cb_n" >/dev/null 2>&1 || true
+    die "setting up '$_cb_n' failed, so it was removed"
+  fi
+  note "'$_cb_n' is ready: boxes enter $_cb_n"
+}
+
+setup_box() { # <box>
+  podman start "$1" >/dev/null || return 1
+  fix_runtime "$1" || return 1
+  # sudo without a password inside the box (the box is yours alone)
+  printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$USER" | podman exec -i -u 0 "$1" sh -c '
+    if [ -d /etc/sudoers.d ]; then
+      cat > /etc/sudoers.d/boxes-user && chmod 440 /etc/sudoers.d/boxes-user
+    else
+      cat > /dev/null
+    fi' || return 1
+  for _sb_h in $(label "$1" boxes.helpers); do
+    podman cp "$SHARE_DIR/helpers/$_sb_h" "$1:/usr/local/bin/$_sb_h" || return 1
+    podman exec -u 0 "$1" chmod 755 "/usr/local/bin/$_sb_h" || return 1
+    if [ "$_sb_h" = on-host ]; then start_host_helper; fi
+  done
+}
+
+run_in() { # <box> <command...>
+  [ $# -ge 2 ] || die "usage: boxes run <name> <command...>"
+  _ri_b=$1; shift
+  ensure_running "$_ri_b"
+  _ri_tty=-i
+  if [ -t 0 ] && [ -t 1 ]; then _ri_tty=-it; fi
+  # start in the folder you are in, if the box can see it; otherwise in $HOME
+  exec podman exec "$_ri_tty" -e "TERM=${TERM:-xterm-256color}" "$_ri_b" \
+    sh -c 'cd "$1" 2>/dev/null || cd "$HOME"; shift; exec "$@"' _ "$PWD" "$@"
+}
+
+enter_box() { # <box>
+  conf_get shell; _eb_sh=$REPLY
+  ensure_running "$1"
+  _eb_tty=-i
+  if [ -t 0 ] && [ -t 1 ]; then _eb_tty=-it; fi
+  exec podman exec "$_eb_tty" -e "TERM=${TERM:-xterm-256color}" "$1" sh -c '
+    cd "$1" 2>/dev/null || cd "$HOME"
+    if [ -n "$2" ]; then exec "$2" -l; fi
+    for s in fish bash sh; do
+      if command -v "$s" >/dev/null 2>&1; then exec "$s" -l; fi
+    done' _ "$PWD" "$_eb_sh"
+}
+
+list_boxes() {
+  podman ps -a --filter label=boxes.manager=boxes \
+    --format '{{.Names}}	{{index .Labels "boxes.template"}}	{{.State}}	{{.Image}}' |
+  awk -F '\t' 'BEGIN { printf "%-16s %-12s %-10s %s\n", "NAME", "TEMPLATE", "STATE", "IMAGE" }
+               { printf "%-16s %-12s %-10s %s\n", $1, $2, $3, $4 }'
+}
+
+list_templates() {
+  printf '%-14s %-10s %s\n' NAME FROM FILE
+  _ls_seen=
+  for _ls_d in "$USER_DIR/templates" "$SYS_DIR/templates" "$SHARE_DIR/templates"; do
+    for _ls_f in "$_ls_d"/*.box; do
+      [ -f "$_ls_f" ] || continue
+      _ls_n=${_ls_f##*/}; _ls_n=${_ls_n%.box}
+      case " $_ls_seen " in *" $_ls_n "*) continue ;; esac
+      _ls_seen="$_ls_seen $_ls_n"
+      parse_template "$_ls_f" from
+      _ls_note=
+      if is_reserved "$_ls_n"; then _ls_note="  (unusable: '$_ls_n' is a command)"; fi
+      if ! valid_name "$_ls_n"; then _ls_note="  (unusable: bad name)"; fi
+      printf '%-14s %-10s %s%s\n' "$_ls_n" "${REPLY:--}" "$_ls_f" "$_ls_note"
+    done
+  done
+}
+
+remove_exports() { # <box>
+  for _re_f in "$HOME"/.local/share/applications/boxes-"$1"-*.desktop; do
+    [ -f "$_re_f" ] || continue
+    _re_icon=$(sed -n 's/^Icon=//p' "$_re_f" | head -n 1)
+    case $_re_icon in "$HOME/.local/share/icons/boxes/"*) rm -f "$_re_icon" ;; esac
+    rm -f "$_re_f"; echo "removed app $_re_f"
+  done
+  for _re_f in "$HOME"/.local/bin/*; do
+    [ -f "$_re_f" ] || continue
+    if grep -qx "# boxes-export $1" "$_re_f" 2>/dev/null; then
+      rm -f "$_re_f"; echo "removed command $_re_f"
+    fi
+  done
+  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+}
+
+remove_box() { # <box>
+  need_box "$1"
+  podman rm -f -t 1 "$1" >/dev/null
+  stop_proxy "$1"
+  remove_exports "$1"
+  echo "removed box '$1' (your home folder is untouched)"
+}
+
+upgrade_box() { # <box>
+  need_box "$1"
+  _ub_t=$(label "$1" boxes.template)
+  _ub_ports=$(label "$1" boxes.ports | tr ',' '\n')
+  use_template "$_ub_t"
+  resolve_image "$_ub_t"; _ub_img=$REPLY
+  note "pulling $_ub_img"
+  podman pull "$_ub_img"
+  note "remaking '$1' from template '$_ub_t'. Anything installed inside it is gone; your home is not."
+  podman rm -f -t 1 "$1" >/dev/null
+  stop_proxy "$1"
+  create_box "$_ub_t" "$1" "$_ub_ports"
+}
+
+start_all() { # [box...]
+  if [ $# -eq 0 ]; then
+    # shellcheck disable=SC2046 # box names have no spaces
+    set -- $(podman ps -a --filter label=boxes.manager=boxes --format '{{.Names}}')
+  fi
+  for _sa_b in "$@"; do
+    need_box "$_sa_b"
+    start_box "$_sa_b"
+    echo "started '$_sa_b'"
+  done
+}
+
+export_app() { # <box> <app>
+  _ea_b=$1 _ea_app=$2
+  valid_name "$_ea_app" || die "bad app name '$_ea_app'"
+  ensure_running "$_ea_b"
+  _ea_apps="$HOME/.local/share/applications"
+  _ea_icons="$HOME/.local/share/icons/boxes"
+  _ea_src="/usr/share/applications/$_ea_app.desktop"
+  _ea_dst="$_ea_apps/boxes-$_ea_b-$_ea_app.desktop"
+  mkdir -p "$_ea_apps" "$_ea_icons"
+
+  podman exec "$_ea_b" test -f "$_ea_src" \
+    || die "no $_ea_src in '$_ea_b' (see: boxes run $_ea_b ls /usr/share/applications)"
+
+  podman exec "$_ea_b" cat "$_ea_src" | sed -E \
+    -e "s|^Exec=|Exec=$SELF run $_ea_b |" \
+    -e "s|^Name=(.*)|Name=\\1 ($_ea_b)|" \
+    -e '/^(TryExec|DBusActivatable)=/d' > "$_ea_dst"
+
+  # copy the icon out of the box
+  _ea_icon=$(sed -n 's/^Icon=//p' "$_ea_dst" | head -n 1)
+  case $_ea_icon in
+    ''|/*) ;;
+    *)
+      _ea_file=$(podman exec "$_ea_b" sh -c '
+        for p in /usr/share/icons/hicolor/scalable/apps/$1.svg \
+                 /usr/share/icons/hicolor/512x512/apps/$1.png \
+                 /usr/share/icons/hicolor/256x256/apps/$1.png \
+                 /usr/share/icons/hicolor/128x128/apps/$1.png \
+                 /usr/share/pixmaps/$1.svg /usr/share/pixmaps/$1.png; do
+          if [ -f "$p" ]; then echo "$p"; exit 0; fi
+        done' _ "$_ea_icon" || true)
+      if [ -n "$_ea_file" ]; then
+        _ea_target="$_ea_icons/$_ea_b-${_ea_file##*/}"
+        podman cp "$_ea_b:$_ea_file" "$_ea_target"
+        sed "s|^Icon=.*|Icon=$_ea_target|" "$_ea_dst" > "$_ea_dst.tmp" && mv "$_ea_dst.tmp" "$_ea_dst"
+      fi ;;
+  esac
+
+  update-desktop-database "$_ea_apps" >/dev/null 2>&1 || true
+  echo "exported '$_ea_app' from '$_ea_b' -> $_ea_dst"
+}
+
+export_bin() { # <box> <command>
+  _eb_b=$1 _eb_bin=$2
+  valid_name "$_eb_bin" || die "bad command name '$_eb_bin'"
+  _eb_dst="$HOME/.local/bin/$_eb_bin"
+  ensure_running "$_eb_b"
+  podman exec "$_eb_b" sh -c 'command -v "$1"' _ "$_eb_bin" >/dev/null \
+    || die "'$_eb_bin' was not found in '$_eb_b'"
+  if [ -e "$_eb_dst" ]; then die "$_eb_dst already exists"; fi
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\n# boxes-export %s\nexec "%s" run %s %s "$@"\n' \
+    "$_eb_b" "$SELF" "$_eb_b" "$_eb_bin" > "$_eb_dst"
+  chmod +x "$_eb_dst"
+  echo "exported '$_eb_bin' from '$_eb_b' -> $_eb_dst"
+}
+
+unexport() { # <box> <name>
+  if ! valid_name "$1" || ! valid_name "$2"; then die "bad name"; fi
+  _ue_desk="$HOME/.local/share/applications/boxes-$1-$2.desktop"
+  _ue_bin="$HOME/.local/bin/$2"
+  _ue_done=0
+  if [ -f "$_ue_desk" ]; then
+    _ue_icon=$(sed -n 's/^Icon=//p' "$_ue_desk" | head -n 1)
+    case $_ue_icon in "$HOME/.local/share/icons/boxes/"*) rm -f "$_ue_icon" ;; esac
+    rm -f "$_ue_desk"; _ue_done=1
+  fi
+  if [ -f "$_ue_bin" ] && grep -qx "# boxes-export $1" "$_ue_bin"; then
+    rm -f "$_ue_bin"; _ue_done=1
+  fi
+  [ "$_ue_done" = 1 ] || die "nothing is exported as '$2' from '$1'"
+  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+  echo "removed '$2'"
+}
+
+usage() {
+  sed -n '2,/^$/p' "$SELF" | sed 's/^# \{0,1\}//'
+}
+
+# ------------------------------------------------------------ main
+
+cmd=${1:-help}
+if [ $# -gt 0 ]; then shift; fi
+
+case $cmd in
+  help|-h|--help) usage; exit 0 ;;
+  templates)      list_templates; exit 0 ;;
+  host-daemon)    host_daemon ;;   # internal: started for on-host
+esac
+
+have podman || die "podman is not installed"
+
+case $cmd in
+  enter)      [ $# -eq 1 ] || die "usage: boxes enter <name>"; enter_box "$1" ;;
+  run)        run_in "$@" ;;
+  list)       [ $# -eq 0 ] || die "usage: boxes list"; list_boxes ;;
+  rm)         [ $# -ge 1 ] || die "usage: boxes rm <name>..."
+              for _b in "$@"; do remove_box "$_b"; done ;;
+  upgrade)    [ $# -ge 1 ] || die "usage: boxes upgrade <name>..."
+              for _b in "$@"; do upgrade_box "$_b"; done ;;
+  start)      start_all "$@" ;;
+  export)     [ $# -eq 2 ] || die "usage: boxes export <name> <app>"; export_app "$1" "$2" ;;
+  export-bin) [ $# -eq 2 ] || die "usage: boxes export-bin <name> <command>"; export_bin "$1" "$2" ;;
+  unexport)   [ $# -eq 2 ] || die "usage: boxes unexport <name> <app-or-command>"; unexport "$1" "$2" ;;
+  -*)         die "unknown option '$cmd' (see: boxes help)" ;;
+  *)
+    # boxes <template> <name> [-p HOST:BOX]...
+    [ $# -ge 1 ] || die "usage: boxes <template> <name> [-p HOST:BOX]... (see: boxes help)"
+    _name=$1; shift
+    _ports=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -p|--port) [ $# -ge 2 ] || die "$1 needs HOST:BOX"; _ports="$_ports$2$NL"; shift 2 ;;
+        -p*)       _ports="$_ports${1#-p}$NL"; shift ;;
+        --port=*)  _ports="$_ports${1#--port=}$NL"; shift ;;
+        *) die "unknown option '$1'" ;;
+      esac
+    done
+    create_box "$cmd" "$_name" "$_ports" ;;
+esac

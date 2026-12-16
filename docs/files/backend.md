@@ -31,7 +31,7 @@ hook passes to the next is what it wrote to the disk under `/mnt`.
 - **Easy change:** `groups_for` (around line 219): which groups new accounts
   get.
 
-### The nine hooks (`hooks/`)
+### The ten hooks (`hooks/`)
 
 | Hook | Does | Easy change |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ hook passes to the next is what it wrote to the disk under `/mnt`.
 | `40-mount.sh` | Mounts all of these under `/mnt`, plus the EFI partition at `/mnt/boot/efi`. Creates the swapfile if one was chosen. | Mount options: `BTRFS_OPTS` in `lib.sh` |
 | `50-install-packages.sh` | `xbps-install` into `/mnt`: `system/packages.txt` (fonts included), **only** from the ISO's repository. | Nothing: edit `system/packages.txt` instead |
 | `60-configure.sh` | Host name, time zone, keyboard, languages, copies `system/files/` and `snap`, **prunes firmware** (`firmware-prune -r /mnt`: removes firmware of PCI hardware this machine lacks; logs a `firmware-prune: pruned N files` line, never fatal), Mango's keyboard and Noctalia start, `/etc/fstab`, sudo for the `wheel` group, **turns on services** (line 96), copies the Wi-Fi connection if online, builds the boot image (initramfs). | The `for sv in …` list of services; the `chmod 0755` list (line ~66) |
+| `65-boxes.sh` | Installs boxes from `system/boxes/`, writes `/etc/boxes/boxes.conf` for your image choice, sets up the shared image store and loads the default image from the ISO (or pulls your own image when online). Never fails the install over the image. | The messages it prints |
 | `70-accounts.sh` | Creates your administrator account and the other people, sets their passwords (already encrypted by the installer), locks root or sets its password. | Nothing simple |
 | `80-bootloader.sh` | Installs GRUB onto the EFI partition (also as the fallback `EFI/BOOT/BOOTX64.EFI` on a whole disk), turns on os-prober so Windows shows in the menu, writes the menu and checks it boots `@`. | GRUB settings it writes to `/etc/default/grub` |
 | `90-finish.sh` | Dotfiles: if online, clones them and runs their `link.sh`; otherwise leaves `~/DOTFILES.txt`. Takes the first snapshot "fresh install", rewrites the GRUB menu so the snapshot shows, unmounts. | The text in `DOTFILES.txt` |

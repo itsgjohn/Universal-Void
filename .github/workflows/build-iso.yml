@@ -15,6 +15,11 @@ on:
       - "**.md"
   workflow_dispatch:
 
+# Reading the boxes image from GitHub's registry (ghcr.io).
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -45,7 +50,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect shellcheck dash
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect shellcheck dash skopeo
 
       # The installer needs exactly this Zig version. The checksum makes sure
       # the download is the real one.
@@ -83,8 +88,17 @@ jobs:
       - name: Download the stock Void ISO
         run: sh installer/iso/get-stock-iso.sh
 
+      # The default boxes image, for offline installs: a copy of system/
+      # (boxes itself is in system/boxes/) with the image saved as one file.
+      - name: Get the boxes image
+        env:
+          BOXES_IMAGE: ghcr.io/itsgjohn/podman-image:latest
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: sh installer/iso/get-boxes-image.sh build/system
+
       - name: Build the ISO
-        run: python3 installer/iso/build-iso.py
+        run: python3 installer/iso/build-iso.py --system build/system
 
       - name: Upload the ISO
         uses: actions/upload-artifact@v4

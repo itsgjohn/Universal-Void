@@ -213,6 +213,15 @@ mango_launcher() {
 	sed -i 's/spawn,rofi -show drun[[:space:]]*$/spawn,noctalia msg panel-toggle launcher/' "$1"
 }
 
+# mango_terminal <config>: the terminal key opens the terminal chooser
+# (void-term), which opens the default choice when one is set; alt+ctrl+Return
+# always shows the choices.
+mango_terminal() {
+	sed -i 's/spawn,foot[[:space:]]*$/spawn,foot -e void-term/' "$1"
+	grep -q 'void-term --choose' "$1" ||
+		printf '%s\n' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose' >>"$1"
+}
+
 # groups_for <role> <permissions>: the groups of an account, comma separated.
 # Roles: admin (adds wheel, for sudo) or standard. Permissions (comma list):
 # devices, audio, virtualization, containers (subuid ranges, no group).
@@ -265,4 +274,65 @@ unmount_target() {
 	if findmnt -rno TARGET | grep -Eq "^$TARGET(/|$)"; then
 		run umount -R "$TARGET"
 	fi
+}
+
+# ── boxes (hooks/65-boxes.sh) ──
+
+# The image the default choice uses, unless the ISO's images/podman-image.ref
+# names another.
+BOXES_DEFAULT_IMAGE=ghcr.io/itsgjohn/podman-image:latest
+
+# The image store every account's Podman reads, read-only, besides its own.
+BOXES_STORE=/usr/lib/containers/storage
+
+# check_image <name>: fails unless name is a plain image name (it is written
+# into /etc/boxes/boxes.conf). Mirrors invalid in src/screens/boxes.zig.
+check_image() {
+	case $1 in
+	'' | [-./:]* | *[!A-Za-z0-9._/:@-]*) die "bad boxes image: $1" ;;
+	esac
+	[ "${#1}" -le 255 ] || die "bad boxes image (too long): $1"
+}
+
+# boxes_conf <mode> <image>: prints /etc/boxes/boxes.conf for a choice:
+# default sets no image, so every template keeps its own (:latest, :gui,
+# :vm); own sets one image for every template; none sets "none".
+boxes_conf() {
+	echo "# Written by the installer. The image boxes starts from:"
+	echo "#   image = NAME         every template"
+	echo "#   image.TEMPLATE = NAME  one template (cli, gui, vm, ...)"
+	case $1 in
+	default) echo "# Default: each template uses its own image from ghcr.io/itsgjohn/podman-image." ;;
+	own) echo "image = $2" ;;
+	none)
+		echo "# No image was chosen at install; set one here."
+		echo "image = none"
+		;;
+	*) die "bad boxes choice: $1" ;;
+	esac
+}
+
+# storage_conf_store <file> <store>: makes containers-storage.conf(5) FILE
+# list STORE as its only additional image store, keeping the rest. A missing
+# file is created with the overlay driver.
+storage_conf_store() {
+	if [ ! -s "$1" ]; then
+		printf '%s\n' '[storage]' 'driver = "overlay"' '' '[storage.options]' \
+			"additionalimagestores = [\"$2\"]" >"$1"
+		return 0
+	fi
+	awk -v s="$2" '
+		function line() { return "additionalimagestores = [\"" s "\"]" }
+		# A multi-line list: drop its remaining lines.
+		skip { if ($0 ~ /\]/) skip = 0; next }
+		/^[[:space:]]*additionalimagestores[[:space:]]*=/ {
+			if (!done) print line()
+			done = 1
+			if ($0 !~ /\]/) skip = 1
+			next
+		}
+		{ print }
+		/^[[:space:]]*\[storage\.options\][[:space:]]*$/ && !done { print line(); done = 1 }
+		END { if (!done) { print ""; print "[storage.options]"; print line() } }
+	' "$1" >"$1.new" && cat "$1.new" >"$1" && rm -f "$1.new"
 }

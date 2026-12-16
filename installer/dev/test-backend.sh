@@ -194,6 +194,14 @@ run mango_launcher -- "$mango"
 same "mango: the launcher key opens Noctalia" "$mango" 'xkb_rules_layout=fr' \
 	'bind=SUPER,d,spawn,noctalia msg panel-toggle launcher'
 
+printf '%s\n' 'bind=Alt,Return,spawn,foot' 'bind=alt+shift,Return,dwindle_toggle_split_direction' >"$mango"
+run mango_terminal -- "$mango"
+same "mango: the terminal key opens the chooser" "$mango" 'bind=Alt,Return,spawn,foot -e void-term' \
+	'bind=alt+shift,Return,dwindle_toggle_split_direction' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose'
+run mango_terminal -- "$mango"
+same "mango: the chooser keys are set once" "$mango" 'bind=Alt,Return,spawn,foot -e void-term' \
+	'bind=alt+shift,Return,dwindle_toggle_split_direction' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose'
+
 # ── accounts ──
 
 run groups_for -- admin devices,audio
@@ -598,6 +606,49 @@ if [ ! -s "$tmp/plan2/delete" ]; then ok; else bad "fw_prune_plan: nothing is de
 fwlib_run fw_prune_plan "$tmp/no-such-root" "$tmp/plan2"
 if [ "$status" -ne 0 ]; then ok; else bad "fw_prune_plan: a root with no kernel modules must fail"; fi
 
+# ── boxes ──
+
+run check_image -- ghcr.io/itsgjohn/podman-image:latest
+is "image: a registry name passes"
+run check_image -- docker.io/me/img@sha256:abc123
+is "image: a digest passes"
+run check_image -- 'me/img;rm'
+refused "image: shell characters are refused" 'bad boxes image'
+run check_image -- -x
+refused "image: a leading dash is refused" 'bad boxes image'
+run check_image -- ''
+refused "image: empty is refused" 'bad boxes image'
+
+run boxes_conf -- own ghcr.io/me/box:1
+case $out in *'
+image = ghcr.io/me/box:1') ok ;; *) bad "boxes_conf: own sets the image: $out" ;; esac
+run boxes_conf -- default ''
+if [ "$status" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^image'; then ok; else bad "boxes_conf: default sets no image: $out $err"; fi
+run boxes_conf -- none ''
+case $out in *'
+image = none') ok ;; *) bad "boxes_conf: none sets image = none: $out" ;; esac
+run boxes_conf -- maybe ''
+refused "boxes_conf: an unknown choice is refused" 'bad boxes choice'
+
+store=/usr/lib/containers/storage
+sc=$tmp/storage.conf
+rm -f "$sc"
+run storage_conf_store -- "$sc" "$store"
+same "storage.conf: a missing file is created" "$sc" '[storage]' 'driver = "overlay"' '' '[storage.options]' \
+	"additionalimagestores = [\"$store\"]"
+printf '%s\n' '[storage]' 'driver = "overlay"' '[storage.options]' '# additionalimagestores = [' '# ]' 'pull_options = {}' >"$sc"
+run storage_conf_store -- "$sc" "$store"
+same "storage.conf: added under [storage.options], comments kept" "$sc" '[storage]' 'driver = "overlay"' \
+	'[storage.options]' "additionalimagestores = [\"$store\"]" '# additionalimagestores = [' '# ]' 'pull_options = {}'
+printf '%s\n' '[storage]' '[storage.options]' 'additionalimagestores = [' '  "/old",' ']' 'size = ""' >"$sc"
+run storage_conf_store -- "$sc" "$store"
+same "storage.conf: an old multi-line list is replaced" "$sc" '[storage]' '[storage.options]' \
+	"additionalimagestores = [\"$store\"]" 'size = ""'
+printf '%s\n' '[storage]' 'driver = "btrfs"' >"$sc"
+run storage_conf_store -- "$sc" "$store"
+same "storage.conf: a missing section is added" "$sc" '[storage]' 'driver = "btrfs"' '' '[storage.options]' \
+	"additionalimagestores = [\"$store\"]"
+
 # ── the fake backend names the real stages ──
 
 real=$(sed -n 's/^step \([a-z-]*\)$/\1/p' "$root"/backend/hooks/[0-9][0-9]-*.sh | tr '\n' ' ')
@@ -609,6 +660,20 @@ case $out in
 *'@@STEP mount'*'failing on purpose'*) if [ "$status" -ne 0 ]; then ok; else bad "fake-backend: VOID_FAKE_FAIL exits 0"; fi ;;
 *) bad "fake-backend: VOID_FAKE_FAIL did not fail at mount: $out" ;;
 esac
+
+# ── boxes (system/boxes/) installs where the boxes hook expects it ──
+
+bx=$(mktemp -d)
+status=0
+out=$("$SH" "$root/../system/boxes/install.sh" --prefix /usr/local --destdir "$bx" 2>&1) || status=$?
+if [ "$status" -eq 0 ] && [ -x "$bx/usr/local/bin/boxes" ] &&
+	[ -f "$bx/usr/local/share/boxes/templates/cli.box" ] &&
+	[ -x "$bx/usr/local/share/boxes/helpers/vm" ] && [ -d "$bx/etc/boxes/templates" ]; then
+	ok
+else
+	bad "boxes install.sh: $out"
+fi
+rm -rf "$bx"
 
 echo "$SH: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

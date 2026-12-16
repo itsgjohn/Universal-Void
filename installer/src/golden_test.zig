@@ -101,7 +101,7 @@ test "snapshot matches the golden frames (xterm-256color)" {
             return std.mem.order(u8, a, b) == .lt;
         }
     }.less);
-    try t.expectEqual(38, names.items.len);
+    try t.expectEqual(41, names.items.len);
 
     // Each file is one frame and its separator, without the "### title ###" line.
     var rest = got;

@@ -144,6 +144,18 @@ pub fn run(out: *std.Io.Writer) !void {
     try show(out, "dotfiles: offline, emptied", &m);
 
     m = mk(whole);
+    load(&m, .boxes);
+    try show(out, "boxes: default image", &m);
+    m.screens.boxes.sel = 1;
+    m.screens.boxes.stage = 1;
+    m.screens.boxes.input = "ghcr.io/me/box:latest";
+    try show(out, "boxes: own image", &m);
+    m.net_online = false;
+    m.screens.boxes.input = "bad name";
+    m.screens.boxes.err = "letters, digits and . _ / : @ - only";
+    try show(out, "boxes: refused, offline", &m);
+
+    m = mk(whole);
     at(&m, .hardware);
     try show(out, "hardware: detected", &m);
     m.hw_secure_boot = true;

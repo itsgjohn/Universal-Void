@@ -166,6 +166,7 @@ pub fn steps() []const Step {
         .{ .id = .timezone, .key = pickKey(.timezone), .title = i18n.t("Time zone"), .items = timezones(), .desc = desc(&.{i18n.t("Press / to search a Region/City or a fixed offset such as UTC-3.")}) },
         .{ .id = .network, .key = pickKey(.network), .title = i18n.t("Network") },
         .{ .id = .dotfiles, .key = pickKey(.dotfiles), .title = i18n.t("Dotfiles"), .desc = desc(&.{ i18n.t("A git repository with your configs, cloned into your home"), i18n.t("and linked by its link.sh. Leave it empty for the defaults.") }) },
+        .{ .id = .boxes, .key = pickKey(.boxes), .title = i18n.t("Boxes"), .desc = desc(&.{ i18n.t("Boxes run your terminal tools and apps in containers."), i18n.t("Pick the image they start from.") }) },
         .{ .id = .hardware, .key = pickKey(.hardware), .title = i18n.t("Hardware") },
         .{ .id = .diskpick, .key = pickKey(.diskpick), .title = i18n.t("Target disk"), .items = diskItems(), .numbered = true, .desc = desc(&.{ i18n.t("Pick the disk to install onto."), i18n.t("Everything after this applies to it.") }) },
         // screens/disk.zig swaps in the picked disk's strategies.

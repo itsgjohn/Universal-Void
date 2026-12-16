@@ -1,0 +1,11 @@
+# cli: the terminal box. It sees the whole host as is: the host's / at
+# /run/host, and /tmp, /media, /mnt, your home and your runtime folder at
+# their real paths. Host processes, network and full D-Bus.
+# Run host commands from inside with: on-host <command>
+host    = yes
+network = host
+dbus    = full
+wayland = yes
+sound   = yes
+gpu     = yes
+helper  = on-host

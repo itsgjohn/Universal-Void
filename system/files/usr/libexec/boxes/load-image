@@ -1,0 +1,47 @@
+#!/bin/sh
+# load-image ARCHIVE NAME: loads the image in ARCHIVE (an OCI or docker
+# archive) into the shared image store that every account's Podman reads
+# (/usr/lib/containers/storage, listed in /etc/containers/storage.conf), and
+# names it NAME. Run as root: by the installer (hooks/65-boxes.sh), or at the
+# first boot by the boxes-load service when the install could not.
+set -eu
+
+store=${BOXES_STORE:-/usr/lib/containers/storage}
+
+[ $# -eq 2 ] || {
+    echo "usage: load-image ARCHIVE NAME" >&2
+    exit 2
+}
+archive=$1
+name=$2
+[ -f "$archive" ] || {
+    echo "load-image: no such archive: $archive" >&2
+    exit 1
+}
+
+mkdir -p "$store"
+runroot=$(mktemp -d /run/boxes-load.XXXXXX 2>/dev/null || mktemp -d)
+trap 'rm -rf "$runroot"' EXIT
+
+pm() {
+    podman --root "$store" --runroot "$runroot" "$@"
+}
+
+out=$(pm load -i "$archive")
+printf '%s\n' "$out"
+# "Loaded image: NAME" (or an id when the archive names none).
+loaded=$(printf '%s\n' "$out" | sed -n 's/^Loaded image(s)*: *//p' | head -n 1 | cut -d, -f1)
+if [ -n "$loaded" ] && [ "$loaded" != "$name" ]; then
+    pm tag "$loaded" "$name"
+fi
+pm image exists "$name"
+
+# Every account reads this store (read-only); its own files stay as packed.
+chmod a+rx "$store"
+for d in "$store"/*; do
+    [ -d "$d" ] || continue
+    chmod a+rx "$d"
+done
+find "$store" -maxdepth 3 -type d -exec chmod a+rx {} +
+find "$store" -maxdepth 2 -type f \( -name '*.json' -o -name '*.lock' \) -exec chmod a+r {} +
+echo "load-image: $name is in $store"

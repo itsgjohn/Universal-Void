@@ -1,0 +1,11 @@
+# gui: graphical apps. Sees only your home and /media/$USER (disks and
+# phones that are plugged in later show up too). Wayland, sound, GPU, the
+# host's fonts and icons read-only, and filtered D-Bus for notifications,
+# tray icons and portals.
+network = host
+mount   = /media/$USER
+wayland = yes
+sound   = yes
+gpu     = yes
+fonts   = yes
+dbus    = filtered

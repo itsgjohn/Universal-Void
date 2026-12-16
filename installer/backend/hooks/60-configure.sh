@@ -1,6 +1,7 @@
 #!/bin/sh
 # Configures the new system: host name, time zone, keymap, locales,
-# Mango's keyboard layout, fstab, the system files (zram, session, fixes),
+# Mango's keyboard layout and terminal key, fstab, the system files (zram,
+# session, automount, terminal chooser, fixes),
 # snap, firmware pruning, sudo, services, the Wi-Fi connection, and the
 # initramfs.
 set -eu
@@ -54,8 +55,9 @@ say "locales: $(grep -v '^#' "$T/etc/default/libc-locales" | awk '{ print $1 }' 
 # --- System files and snap -------------------------------------------------
 run cp -R "$setup/files/." "$T/"
 install -m 0755 "$setup/bin/snap" "$T/usr/bin/snap"
-for f in usr/bin/void-session usr/bin/void-automount usr/bin/firmware-prune usr/libexec/elogind/elogind.wrapper \
-	etc/sv/zram/run etc/sv/zram/finish etc/sv/agetty-generic/run; do
+for f in usr/bin/void-session usr/bin/void-automount usr/bin/void-term usr/bin/firmware-prune \
+	usr/libexec/elogind/elogind.wrapper usr/libexec/boxes/load-image \
+	etc/sv/zram/run etc/sv/zram/finish etc/sv/agetty-generic/run etc/sv/boxes-load/run; do
 	[ ! -f "$T/$f" ] || chmod 0755 "$T/$f"
 done
 grep -qxF /usr/bin/void-session "$T/etc/shells" || echo /usr/bin/void-session >>"$T/etc/shells"
@@ -73,9 +75,13 @@ mango=$T/etc/mango/config.conf
 if [ -f "$mango" ]; then
 	mango_keyboard "$mango"
 	mango_launcher "$mango"
+	mango_terminal "$mango"
 	grep -qE '^[[:space:]]*exec_once[[:space:]]*=[[:space:]]*noctalia([[:space:]]|$)' "$mango" ||
 		printf '\nexec_once=noctalia\n' >>"$mango"
-	say "Mango: layouts ${VOID_XKB_LAYOUT:-us}, Noctalia at start"
+	# boxes start: boxes pick up this session's Wayland and sound sockets.
+	grep -q 'exec_once=boxes start' "$mango" ||
+		printf '%s\n' 'exec_once=boxes start' >>"$mango"
+	say "Mango: layouts ${VOID_XKB_LAYOUT:-us}, Noctalia and boxes at start, terminal key opens void-term"
 else
 	warn "Mango is not installed: no desktop keyboard layout written"
 fi

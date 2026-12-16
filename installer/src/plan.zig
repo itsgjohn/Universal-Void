@@ -14,6 +14,7 @@ const model = @import("model.zig");
 const target = @import("target.zig");
 const review = @import("screens/review.zig");
 const dotfiles = @import("screens/dotfiles.zig");
+const boxes = @import("screens/boxes.zig");
 const Model = model.Model;
 const Strategy = target.Strategy;
 
@@ -93,6 +94,10 @@ pub const Plan = struct {
     offline_repo: ?[]const u8 = null,
     online: bool = false,
     dotfiles_url: []const u8 = "",
+    /// default, own or none (screens/boxes.zig).
+    boxes_mode: []const u8 = boxes.mode_default,
+    /// The image of the own mode, "" otherwise.
+    boxes_image: []const u8 = "",
     swap_gib: i64 = 0,
     custom: Custom = .{},
     wipe: Wipe = .{},
@@ -136,6 +141,8 @@ pub const Plan = struct {
         if (p.offline_repo) |path| put(&out, "VOID_OFFLINE_REPO", path);
         put(&out, "VOID_ONLINE", if (p.online) "1" else "0");
         put(&out, "VOID_DOTFILES_URL", p.dotfiles_url);
+        put(&out, "VOID_BOXES", p.boxes_mode);
+        if (p.boxes_image.len > 0) put(&out, "VOID_BOXES_IMAGE", p.boxes_image);
         // A custom install names its partitions; the others hand over sizes.
         if (p.strategy == .custom) {
             put(&out, "VOID_EFI_PART", p.custom.efi);
@@ -177,6 +184,8 @@ pub fn fromModel(m: *const Model) Plan {
         .offline_repo = net.offlineRepo(),
         .online = m.net_online,
         .dotfiles_url = dotfiles.url(m),
+        .boxes_mode = boxes.mode(m),
+        .boxes_image = boxes.image(m),
         .swap_gib = m.swap_g,
         .custom = .{ .efi = m.custom.efi, .format_efi = m.custom.format_efi, .root = m.custom.root },
         .wipe = wipeOf(m),

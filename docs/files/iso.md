@@ -11,6 +11,16 @@
 - **Easy change:** The mirror URL on line 13, if Void's main mirror is slow
   for you.
 
+### `get-boxes-image.sh`
+- **What:** A POSIX shell script, run by the build workflow before
+  `build-iso.py`.
+- **Does:** Copies `system/` to `build/system` and saves the default boxes
+  image (`BOXES_IMAGE`) there with `skopeo`, so an offline install can preload
+  it. The workflow then builds with `--system build/system`.
+- **Learn:** skopeo, OCI archives.
+- **Related:** `installer/backend/hooks/65-boxes.sh`.
+- **Easy change:** `BOXES_IMAGE` in `.github/workflows/build-iso.yml`.
+
 ### `build-iso.py`
 - **What:** Python 3 script, run on your PC or on GitHub.
 - **Does:** Builds the ISO in four steps. (1) It compiles the installer with

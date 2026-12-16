@@ -1,0 +1,306 @@
+#!/bin/sh
+# vm - run virtual machines with plain QEMU, no daemon (POSIX sh)
+#
+# Usage:
+#   vm create <name> [--disk 40G] [--ram 4G] [--cpus 4] [--bios]
+#   vm start <name> [--iso FILE] [--headless] [--display gtk|sdl]
+#   vm list
+#   vm stop <name> [--force]
+#   vm rm <name> [-y]
+#
+# Each VM lives in ~/VMs/<name>/ (set VM_DIR to use another folder):
+#   disk.qcow2   the disk, which grows as it fills up to --disk
+#   vm.conf      ram, cpus, firmware and SSH port
+#   OVMF_VARS.fd the VM's own UEFI settings
+# The VM gets KVM when /dev/kvm is usable, UEFI unless made with --bios,
+# virtio disk and network, and user-mode networking: the guest reaches the
+# internet, and port 22 in the guest is on 127.0.0.1:<ssh port> here.
+# `vm start` opens a window on your Wayland desktop; --headless runs it
+# without one, so you reach it over SSH.
+
+set -eu
+
+VM_DIR="${VM_DIR:-$HOME/VMs}"
+QEMU="${VM_QEMU:-qemu-system-x86_64}"
+
+die()  { echo "vm: $*" >&2; exit 1; }
+warn() { echo "vm: warning: $*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+valid_name() {
+  case $1 in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+  return 0
+}
+
+# QEMU splits option values on commas; a comma in a path is written twice
+qpath() { printf '%s' "$1" | sed 's/,/,,/g'; }
+
+# conf_get <file> <key> -> printed value
+conf_get() { sed -n "s/^$2=//p" "$1" | tail -n 1; }
+
+vm_dir() { # <name> -> REPLY, checks that the VM exists
+  valid_name "$1" || die "bad VM name '$1' (use letters, digits, '.', '_' and '-')"
+  REPLY=$VM_DIR/$1
+  [ -f "$REPLY/vm.conf" ] || die "no VM named '$1' (see: vm list)"
+}
+
+# running <dir>: true if the QEMU of this VM is alive; prints nothing
+running() {
+  [ -f "$1/pid" ] || return 1
+  _r_pid=$(cat "$1/pid" 2>/dev/null) || return 1
+  case $_r_pid in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$_r_pid" 2>/dev/null || return 1
+  # the pid could belong to something else after a reboot
+  [ -r "/proc/$_r_pid/cmdline" ] || return 0
+  tr '\000' '\n' < "/proc/$_r_pid/cmdline" | grep -qF "$1/disk.qcow2"
+}
+
+check_size() { # <value> <option>
+  case $1 in
+    [0-9]*[MmGgTt]|[0-9]*) case ${1%[MmGgTt]} in *[!0-9]*) die "$2 '$1' should be like 4096M, 4G or 1T" ;; esac ;;
+    *) die "$2 '$1' should be like 4096M, 4G or 1T" ;;
+  esac
+}
+
+# UEFI firmware: code and settings files that belong together
+find_ovmf() { # -> REPLY "code|vars" or empty
+  REPLY=
+  for _fo in \
+    /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd \
+    /usr/share/edk2/ovmf/OVMF_CODE_4M.qcow2:/usr/share/edk2/ovmf/OVMF_VARS_4M.qcow2 \
+    /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd \
+    /usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd \
+    /usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd \
+    /usr/share/edk2-ovmf/x64/OVMF_CODE.fd:/usr/share/edk2-ovmf/x64/OVMF_VARS.fd \
+    /usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd
+  do
+    if [ -f "${_fo%%:*}" ] && [ -f "${_fo#*:}" ]; then REPLY=$_fo; return 0; fi
+  done
+  return 1
+}
+
+free_ssh_port() { # -> REPLY
+  REPLY=2222
+  while :; do
+    _fp_used=0
+    for _fp_c in "$VM_DIR"/*/vm.conf; do
+      [ -f "$_fp_c" ] || continue
+      if [ "$(conf_get "$_fp_c" ssh_port)" = "$REPLY" ]; then _fp_used=1; break; fi
+    done
+    [ "$_fp_used" = 1 ] || return 0
+    REPLY=$((REPLY + 1))
+  done
+}
+
+# ------------------------------------------------------------ commands
+
+vm_create() {
+  [ $# -ge 1 ] || die "usage: vm create <name> [--disk 40G] [--ram 4G] [--cpus 4] [--bios]"
+  _n=$1; shift
+  valid_name "$_n" || die "bad VM name '$_n' (use letters, digits, '.', '_' and '-')"
+  _disk=40G _ram=4G _bios=no
+  _cpus=$(nproc 2>/dev/null || echo 2)
+  if [ "$_cpus" -gt 4 ]; then _cpus=4; fi
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --disk) [ $# -ge 2 ] || die "--disk needs a size"; _disk=$2; shift 2 ;;
+      --ram)  [ $# -ge 2 ] || die "--ram needs a size";  _ram=$2;  shift 2 ;;
+      --cpus) [ $# -ge 2 ] || die "--cpus needs a number"; _cpus=$2; shift 2 ;;
+      --bios) _bios=yes; shift ;;
+      *) die "unknown option '$1'" ;;
+    esac
+  done
+  check_size "$_disk" --disk
+  check_size "$_ram" --ram
+  case $_cpus in ''|*[!0-9]*|0) die "--cpus should be a number above 0" ;; esac
+  have qemu-img || die "qemu-img is not installed in this box"
+
+  _d=$VM_DIR/$_n
+  [ ! -e "$_d" ] || die "$_d already exists"
+  mkdir -p "$_d"
+  if ! qemu-img create -q -f qcow2 "$_d/disk.qcow2" "$_disk"; then
+    rm -rf "$_d"; die "could not make the disk"
+  fi
+
+  _fw=bios
+  if [ "$_bios" = no ]; then
+    if find_ovmf; then
+      _fw=${REPLY%%:*}
+      cp "${REPLY#*:}" "$_d/OVMF_VARS.fd"
+      chmod 600 "$_d/OVMF_VARS.fd"
+    else
+      warn "no UEFI firmware (edk2-ovmf) found, so '$_n' uses BIOS"
+    fi
+  fi
+  free_ssh_port
+  {
+    echo "ram=$_ram"
+    echo "cpus=$_cpus"
+    echo "disk=$_disk"
+    echo "firmware=$_fw"
+    echo "ssh_port=$REPLY"
+  } > "$_d/vm.conf"
+  echo "made '$_n' in $_d (disk $_disk, ram $_ram, $_cpus cpus, ssh port $REPLY)"
+  echo "install it with: vm start $_n --iso <installer.iso>"
+}
+
+pick_display() { # [wanted] -> REPLY
+  _pd_list=$("$QEMU" -display help 2>/dev/null || true)
+  for _pd in ${1:-${VM_DISPLAY:-gtk sdl}}; do
+    if printf '%s\n' "$_pd_list" | grep -qx "$_pd"; then REPLY=$_pd; return 0; fi
+  done
+  return 1
+}
+
+vm_start() {
+  [ $# -ge 1 ] || die "usage: vm start <name> [--iso FILE] [--headless] [--display gtk|sdl]"
+  vm_dir "$1"; _d=$REPLY _n=$1; shift
+  _iso='' _headless=no _want=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --iso)      [ $# -ge 2 ] || die "--iso needs a file"; _iso=$2; shift 2 ;;
+      --headless) _headless=yes; shift ;;
+      --display)  [ $# -ge 2 ] || die "--display needs gtk or sdl"; _want=$2; shift 2 ;;
+      *) die "unknown option '$1'" ;;
+    esac
+  done
+  have "$QEMU" || die "$QEMU is not installed in this box"
+  if running "$_d"; then die "'$_n' is already running"; fi
+  if [ -n "$_iso" ]; then
+    [ -f "$_iso" ] || die "no file $_iso"
+    _iso=$(cd "$(dirname "$_iso")" && pwd -P)/$(basename "$_iso")
+  fi
+
+  _ram=$(conf_get "$_d/vm.conf" ram)
+  _cpus=$(conf_get "$_d/vm.conf" cpus)
+  _fw=$(conf_get "$_d/vm.conf" firmware)
+  _port=$(conf_get "$_d/vm.conf" ssh_port)
+
+  set -- -name "$_n,process=vm-$_n" -m "$_ram" -smp "$_cpus"
+  if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    set -- "$@" -machine q35,accel=kvm -cpu host
+  else
+    warn "/dev/kvm is not usable here, so '$_n' runs without KVM and will be slow"
+    set -- "$@" -machine q35,accel=tcg -cpu max
+  fi
+  if [ "$_fw" != bios ]; then
+    [ -f "$_fw" ] || die "the UEFI firmware $_fw is missing (is edk2-ovmf installed?)"
+    _fmt=raw
+    case $_fw in *.qcow2) _fmt=qcow2 ;; esac
+    set -- "$@" \
+      -drive "if=pflash,format=$_fmt,readonly=on,file=$(qpath "$_fw")" \
+      -drive "if=pflash,format=$_fmt,file=$(qpath "$_d/OVMF_VARS.fd")"
+  fi
+  set -- "$@" \
+    -drive "if=none,id=hd,format=qcow2,discard=unmap,file=$(qpath "$_d/disk.qcow2")" \
+    -device virtio-blk-pci,drive=hd,bootindex=1 \
+    -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$_port-:22" \
+    -device virtio-net-pci,netdev=net0 \
+    -device virtio-rng-pci \
+    -device qemu-xhci -device usb-tablet \
+    -qmp "unix:$(qpath "$_d/qmp.sock"),server=on,wait=off" \
+    -pidfile "$_d/pid"
+  if [ -n "$_iso" ]; then
+    set -- "$@" -drive "if=none,id=cd,media=cdrom,readonly=on,file=$(qpath "$_iso")" \
+      -device ide-cd,drive=cd,bus=ide.0,bootindex=0
+  fi
+  if [ "$_headless" = yes ]; then
+    set -- "$@" -display none -device virtio-vga
+  else
+    [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] \
+      || die "no desktop session here for a window; use: vm start $_n --headless"
+    pick_display "$_want" || die "QEMU here has no ${_want:-gtk or sdl} display; use --headless"
+    set -- "$@" -display "$REPLY" -device virtio-vga
+    if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+      GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland
+      export GDK_BACKEND SDL_VIDEODRIVER
+    fi
+  fi
+
+  rm -f "$_d/pid" "$_d/qmp.sock"
+  setsid "$QEMU" "$@" </dev/null >"$_d/qemu.log" 2>&1 &
+  _i=0
+  while [ "$_i" -lt 30 ]; do
+    if running "$_d" && [ -S "$_d/qmp.sock" ]; then break; fi
+    if ! kill -0 "$!" 2>/dev/null; then break; fi
+    sleep 0.2 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  if ! running "$_d"; then
+    echo "vm: '$_n' did not start. The end of $_d/qemu.log:" >&2
+    tail -n 15 "$_d/qemu.log" >&2
+    exit 1
+  fi
+  if [ "$_headless" = yes ]; then
+    echo "started '$_n' with no window. SSH, once the guest runs it: ssh -p $_port <user>@127.0.0.1"
+  else
+    echo "started '$_n' in a window. SSH, once the guest runs it: ssh -p $_port <user>@127.0.0.1"
+  fi
+}
+
+vm_list() {
+  printf '%-16s %-8s %-6s %-5s %-7s %s\n' NAME STATE RAM CPUS DISK SSH
+  for _c in "$VM_DIR"/*/vm.conf; do
+    [ -f "$_c" ] || continue
+    _d=${_c%/vm.conf} _n=${_d##*/}
+    _st=stopped
+    if running "$_d"; then _st=running; fi
+    printf '%-16s %-8s %-6s %-5s %-7s %s\n' "$_n" "$_st" \
+      "$(conf_get "$_c" ram)" "$(conf_get "$_c" cpus)" "$(conf_get "$_c" disk)" \
+      "127.0.0.1:$(conf_get "$_c" ssh_port)"
+  done
+}
+
+vm_stop() {
+  [ $# -ge 1 ] || die "usage: vm stop <name> [--force]"
+  vm_dir "$1"; _d=$REPLY _n=$1
+  _force=no
+  case ${2:-} in '') ;; --force|-f) _force=yes ;; *) die "unknown option '$2'" ;; esac
+  running "$_d" || die "'$_n' is not running"
+  _pid=$(cat "$_d/pid")
+  if [ "$_force" = yes ]; then
+    kill "$_pid"
+    echo "stopped '$_n' (forced)"
+    return 0
+  fi
+  have socat || die "socat is missing in this box; use: vm stop $_n --force"
+  # ask the guest to shut down, like pressing its power button
+  printf '%s\n%s\n' '{"execute":"qmp_capabilities"}' '{"execute":"system_powerdown"}' |
+    socat -t 2 - "UNIX-CONNECT:$_d/qmp.sock" >/dev/null 2>&1 \
+    || die "could not reach '$_n' through $_d/qmp.sock; use: vm stop $_n --force"
+  echo "asked '$_n' to shut down..."
+  _i=0
+  while [ "$_i" -lt 60 ]; do
+    if ! running "$_d"; then echo "'$_n' is off"; return 0; fi
+    sleep 1; _i=$((_i + 1))
+  done
+  echo "'$_n' is still running after 60 seconds; to cut its power: vm stop $_n --force" >&2
+  exit 1
+}
+
+vm_rm() {
+  [ $# -ge 1 ] || die "usage: vm rm <name> [-y]"
+  vm_dir "$1"; _d=$REPLY _n=$1
+  if running "$_d"; then die "'$_n' is running; stop it first (vm stop $_n)"; fi
+  if [ "${2:-}" != -y ]; then
+    printf "Delete '%s' and its disk in %s? [y/N] " "$_n" "$_d"
+    { read -r _ans < /dev/tty; } 2>/dev/null || _ans=''
+    case $_ans in y|Y|yes|YES) ;; *) echo "kept '$_n'"; return 0 ;; esac
+  fi
+  rm -rf "${VM_DIR:?}/$_n"
+  echo "deleted '$_n'"
+}
+
+usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
+
+cmd=${1:-help}
+if [ $# -gt 0 ]; then shift; fi
+case $cmd in
+  create) vm_create "$@" ;;
+  start)  vm_start "$@" ;;
+  list|ls) vm_list ;;
+  stop)   vm_stop "$@" ;;
+  rm)     vm_rm "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

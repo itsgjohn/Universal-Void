@@ -1,0 +1,50 @@
+#!/bin/sh
+# on-host <command...> : run a command on the host from inside a box made
+# with host = yes (the cli template), for example: on-host sudo hx /etc/fstab
+# The host side is `boxes host-daemon`, which needs socat on the host.
+set -eu
+[ $# -gt 0 ] || { echo "usage: on-host <command...>" >&2; exit 2; }
+rt=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
+fifo=$rt/boxes-host.fifo
+[ -p "$fifo" ] || { echo "on-host: the host helper is not running (run 'boxes start' on the host; it needs socat)" >&2; exit 1; }
+command -v socat >/dev/null 2>&1 || { echo "on-host: socat is missing in this box" >&2; exit 1; }
+
+q() { printf "'%s' " "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+id="$$x$(date +%s)"
+d=$rt/boxes-req/$id
+mkdir -m 700 "$d"
+trap 'rm -rf "$d"' EXIT
+trap 'exit 130' INT TERM
+
+# the host sees /run/host/X as X
+case $PWD in /run/host/*) cwd=${PWD#/run/host} ;; *) cwd=$PWD ;; esac
+
+# shellcheck disable=SC2016 # these lines are written for the host to run
+{
+  printf 'cd %s 2>/dev/null || cd "$HOME"\n' "$(q "$cwd")"
+  for a in "$@"; do q "$a"; done
+  printf '\n'
+  printf 'echo $? > %s\n' "$(q "$d/status")"
+} > "$d/run"
+
+# input is piped, not typed: tell the host not to echo it back
+if [ ! -t 0 ]; then : > "$d/noecho"; fi
+
+echo "$id" > "$fifo"
+
+i=0
+while [ ! -S "$d/sock" ]; do
+  i=$((i + 1))
+  if [ "$i" -gt 100 ]; then echo "on-host: no answer from the host helper" >&2; exit 1; fi
+  sleep 0.05 2>/dev/null || sleep 1
+done
+
+if [ -t 0 ]; then
+  socat -,raw,echo=0 UNIX-CONNECT:"$d/sock" || true
+else
+  socat - UNIX-CONNECT:"$d/sock" || true
+fi
+
+if [ -f "$d/status" ]; then exit "$(cat "$d/status")"; fi
+exit 1

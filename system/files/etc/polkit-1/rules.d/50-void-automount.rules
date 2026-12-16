@@ -1,0 +1,10 @@
+// Written by the installer. The person at the computer (a local, active
+// session) may mount internal disks without a password, as udisks already
+// allows for USB drives. void-automount mounts them; it leaves alone the
+// system's own partitions (those in /etc/fstab, the EFI partition, swap).
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.udisks2.filesystem-mount-system" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

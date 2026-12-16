@@ -36,8 +36,6 @@ fastfetch
 foot
 git
 gvfs
-gvfs-mtp
-gvfs-afc
 libnotify
 mangowc
 noctalia
@@ -45,6 +43,9 @@ noctalia
 # Containers
 podman
 crun
+# boxes: on-host (socat) and the gui box's filtered D-Bus (xdg-dbus-proxy)
+socat
+xdg-dbus-proxy
 slirp4netns
 fuse-overlayfs
 shadow
@@ -63,6 +64,11 @@ pciutils
 polkit
 NetworkManager
 usbmuxd
+# Phones, mounted by void-automount: iPhones (ifuse, pairing tools) and
+# Android in file transfer mode (simple-mtpfs).
+ifuse
+libimobiledevice
+simple-mtpfs
 usbutils
 udisks2
 dosfstools

@@ -32,6 +32,8 @@ const guided = [_]Stop{
     .{ .key = "network", .title = "Network" },
     // The default repository is offered; enter keeps it.
     .{ .key = "dotfiles", .title = "Dotfiles" },
+    // The default image is offered first; enter keeps it.
+    .{ .key = "boxes", .title = "Boxes" },
     .{ .key = "hardware", .title = "Hardware" },
     .{ .key = "diskpick", .title = "Target disk" },
     // A blank disk lists the whole disk first.
@@ -112,7 +114,7 @@ test "flow: whole disk from the intro to the install" {
         "firmware   UEFI",                                 "disk       /dev/vda",
         "hostname   void",                                 "admin      you",
         "root       locked",                               "people     none",
-        "dotfiles   https://github.com/itsgjohn/dotfiles",
+        "dotfiles   https://github.com/itsgjohn/dotfiles", "boxes      default image",
         "ESP 512M · root 99G · swapfile none (zram)",
     }) |text| try h.expectContains(review, text);
 
@@ -126,6 +128,7 @@ test "flow: whole disk from the intro to the install" {
         "VOID_LOCALE=en_US.UTF-8", "VOID_TIMEZONE=UTC",
         "VOID_ONLINE=1",           "VOID_ESP_MIB=512",
         "VOID_SWAP_GIB=0",         "VOID_DOTFILES_URL=https://github.com/itsgjohn/dotfiles",
+        "VOID_BOXES=default",
     });
 }
 
@@ -139,7 +142,7 @@ test "flow: a populated disk needs the typed ERASE" {
     // The whole disk comes first, now named for what it does.
     try h.expectContains(h.drive(&m, &.{}), "Erase whole disk");
     _ = h.drive(&m, &.{"1"});
-    try walk(&m, guided[9..], "review");
+    try walk(&m, guided[10..], "review");
 
     const prompt = h.drive(&m, &.{ "y", "enter" });
     try t.expectEqual(.wizard, m.state);
@@ -186,7 +189,7 @@ test "flow: custom partitions are picked, then reviewed and erased" {
     _ = h.drive(&m, &.{"tab"});
 
     // The guided layout step is skipped.
-    try walk(&m, guided[10..], "review");
+    try walk(&m, guided[11..], "review");
     const review = h.drive(&m, &.{});
     try h.expectContains(review, "/dev/vda1");
     try h.expectContains(review, "/dev/vda2");
@@ -220,7 +223,7 @@ test "flow: each Review row opens its step" {
     defer e.deinit();
     // Every step of a guided install has a row, in flow order except the disk
     // layout, which comes last.
-    const rows = guided[0..9] ++ guided[10..] ++ guided[9..10];
+    const rows = guided[0..10] ++ guided[11..] ++ guided[10..11];
     for (rows, 0..) |stop, row| {
         var m = try bootTo(e, "review");
         for (0..row) |_| _ = h.drive(&m, &.{"down"});
@@ -281,7 +284,7 @@ test "flow: a bad dotfiles URL is refused, an empty one means none" {
     try h.expectContains(h.drive(&m, &.{"enter"}), "no spaces or quotes");
     for (0.."git@host:me/my dots".len) |_| _ = h.drive(&m, &.{"backspace"});
     _ = h.drive(&m, &.{"enter"});
-    try expectStop(&m, "hardware", "Hardware");
+    try expectStop(&m, "boxes", "Boxes");
     try walk(&m, guided[6..], "review");
     try h.expectContains(h.drive(&m, &.{}), "dotfiles   none");
     try expectEnv(&m, &.{"VOID_DOTFILES_URL="});
@@ -331,7 +334,7 @@ test "flow: a root password and another person reach Review" {
     try h.expectContains(h.drive(&m, &.{}), "aex  Standard");
     // The cursor rests on "add another"; continue is below it.
     _ = h.drive(&m, &.{ "down", "enter" });
-    try walk(&m, guided[14..], "review");
+    try walk(&m, guided[15..], "review");
 
     const review = h.drive(&m, &.{});
     try h.expectContains(review, "aex");
@@ -354,4 +357,32 @@ test "flow: offline, a wrong Wi-Fi passphrase stays and a right one moves on" {
     _ = h.drive(&m, &.{"enter"});
     try expectStop(&m, "dotfiles", "Dotfiles");
     try t.expectEqualStrings("wifi", m.picks.get("network"));
+}
+
+test "flow: boxes takes an own image, refuses a bad one, or none" {
+    const e = h.Env.init();
+    defer e.deinit();
+    var m = try bootTo(e, "boxes");
+    try h.expectContains(h.drive(&m, &.{}), "Default image");
+    // My own image: an empty or bad name is refused.
+    _ = h.drive(&m, &.{ "2", "enter" });
+    try h.expectContains(h.drive(&m, &.{"enter"}), "type an image name");
+    _ = h.typeText(&m, "my image");
+    try h.expectContains(h.drive(&m, &.{"enter"}), "letters, digits");
+    for (0.."my image".len) |_| _ = h.drive(&m, &.{"backspace"});
+    _ = h.typeText(&m, "ghcr.io/me/box:1");
+    _ = h.drive(&m, &.{"enter"});
+    try expectStop(&m, "hardware", "Hardware");
+    try walk(&m, guided[7..], "review");
+    try h.expectContains(h.drive(&m, &.{}), "boxes      ghcr.io/me/box:1");
+    try expectEnv(&m, &.{ "VOID_BOXES=own", "VOID_BOXES_IMAGE=ghcr.io/me/box:1" });
+
+    // Back to the step from Review: None drops the image.
+    var n = try bootTo(e, "boxes");
+    _ = h.drive(&n, &.{ "3", "enter" });
+    try walk(&n, guided[7..], "review");
+    try h.expectContains(h.drive(&n, &.{}), "boxes      none (no image)");
+    try expectEnv(&n, &.{"VOID_BOXES=none"});
+    const env = plan.fromModel(&n).env();
+    for (env.env) |line| try t.expect(!std.mem.startsWith(u8, line, "VOID_BOXES_IMAGE="));
 }

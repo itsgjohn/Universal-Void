@@ -103,14 +103,19 @@ To change a step, edit its file. To add one:
 ## Flow
 
 welcome → keyboard → switch key (2+ layouts) → locale → time zone →
-network → hardware → target disk → where to install → disk layout *or* custom
-partition → hostname → administrator → root account → other people →
-dotfiles → review → install → done
+network → dotfiles → boxes → hardware → target disk → where to install → disk
+layout *or* custom partition → hostname → administrator → root account →
+other people → review → install → done
 
 The network step is optional: `s` continues without it. Everything installs
 from the live USB's repository; a connection only lets the dotfiles be cloned
 and keeps the Wi-Fi on the new system. The dotfiles step takes a git URL
-(default `https://github.com/itsgjohn/dotfiles`) or `none`. The encryption step
+(default `https://github.com/itsgjohn/dotfiles`) or `none`. The boxes step
+picks the image boxes start from: the default
+(`ghcr.io/itsgjohn/podman-image`, preloaded from the ISO), your own image (a
+name such as `ghcr.io/you/image:tag`, pulled when online, else by boxes
+later), or none (boxes is installed with `image = none` until you set one in
+`/etc/boxes/boxes.conf`). The encryption step
 is still in the code but left out of the flow.
 
 On Review, `↑↓` or `j`/`k` moves over the rows and `enter` edits the step under
@@ -187,7 +192,7 @@ non-zero exit shows the failure screen, and the log is saved to
 `/var/log/void-install.log`.
 
 Stages, run in order from `backend/hooks/NN-<id>.sh`: `preflight`, `partition`,
-`filesystems`, `mount`, `install-packages`, `configure`, `accounts`,
+`filesystems`, `mount`, `install-packages`, `configure`, `boxes`, `accounts`,
 `bootloader`, `finish`. The ids must match `stages` in `src/install.zig` (a
 test checks it). Each hook runs in its own shell, so state is passed through
 files or the mount tree, not variables. Hooks source `backend/lib.sh`;
@@ -199,6 +204,11 @@ files or the mount tree, not variables. Hooks source `backend/lib.sh`;
   list from `system/packages.txt`.
 - `configure`: copies `system/files/` into the target and installs `snap`;
   writes the host name, time zone, locales, keymap and Mango keyboard settings.
+- `boxes`: installs boxes from `system/boxes/` with its `install.sh`, writes
+  `/etc/boxes/boxes.conf`, points every account's Podman at the shared
+  read-only image store `/usr/lib/containers/storage`, and loads the default
+  image there from the ISO (or leaves it to the `boxes-load` service at the
+  first boot).
 - `finish`: clones the dotfiles when online, or leaves a note in the home
   folder on how to clone them later.
 
@@ -231,6 +241,8 @@ is written there.
 | `VOID_OFFLINE_REPO` | The live USB's repository (`/run/initramfs/live/void/repo`); required. |
 | `VOID_ONLINE` | `1` when connected: clone the dotfiles, keep the Wi-Fi, detect an `auto` time zone. |
 | `VOID_DOTFILES_URL` | Git URL to clone into the administrator's home; empty for none. |
+| `VOID_BOXES` | `default`, `own` or `none`: the boxes image. |
+| `VOID_BOXES_IMAGE` | own only: the image name. |
 | `VOID_SERIAL_CONSOLE=1` | Set by hand: a login and GRUB on `ttyS0` as well. |
 | `VOID_TARGET`, `VOID_SETUP_DIR`, `VOID_PACKAGES_FILE` | Overrides for testing: mount point (`/mnt`), `system/` folder, package list. |
 

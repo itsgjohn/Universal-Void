@@ -33,6 +33,19 @@ installed system. It is the easiest part of the project to change.
 - **Easy change:** Lines 8-9: how many snapshots to keep (`SNAP_KEEP`,
   10) and the free space `update` needs (`SNAP_MIN_FREE_MB`, 2048).
 
+### `system/boxes/`
+- **What:** The boxes tool: `boxes` (POSIX sh), its templates (`cli`, `gui`,
+  `vm`), helpers (`vm`, `on-host`), the shipped `boxes.conf`, `install.sh`
+  and a `README.md` that explains it all.
+- **Does:** The installer runs `install.sh --prefix /usr/local --destdir
+  /mnt`, which puts `boxes` in `/usr/local/bin` and the rest in
+  `/usr/local/share/boxes`.
+- **Learn:** POSIX sh, Podman.
+- **Related:** `installer/backend/hooks/65-boxes.sh`,
+  `installer/iso/get-boxes-image.sh`, `files/usr/bin/void-term`.
+- **Easy change:** The default images in `boxes.conf`; new templates in
+  `templates/`.
+
 ### `system/files/`
 Every file in here is copied onto the new system at the same path. For
 example, `system/files/etc/sysctl.d/10-zram.conf` becomes
@@ -63,8 +76,8 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 - **What:** A POSIX shell script. It is every account's login shell.
 - **Does:** On screen 1, it loads your language settings, starts PipeWire
   (sound), WirePlumber and `void-automount`, then Mango. Mango starts
-  Noctalia. When Mango quits, you get a shell. On other screens or over ssh, it
-  just runs sh (fish if installed).
+  Noctalia and `boxes start`. When Mango quits, you get bash. On other screens
+  or over ssh, it just runs bash.
 - **Learn:** POSIX sh, a little about Wayland sessions.
 - **Related:** `installer/backend/hooks/70-accounts.sh` (sets it as login
   shell), `void-automount`.
@@ -73,11 +86,48 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 
 #### `files/usr/bin/void-automount`
 - **What:** A POSIX shell script.
-- **Does:** Mounts USB drives and phones when you plug them in, for the
-  logged-in user.
-- **Learn:** POSIX sh, `udisks`-style mounting basics.
-- **Related:** started by `void-session`.
-- **Easy change:** Rarely needed.
+- **Does:** Mounts internal disks, plugged-in drives, iPhones (`ifuse`) and
+  Android phones (`simple-mtpfs`) under `/media/<user>`, and unmounts phones
+  when they are unplugged. Skips partitions in `/etc/fstab` and EFI, BIOS boot,
+  Microsoft reserved and Windows recovery partitions.
+- **Learn:** POSIX sh, `udisksctl`, `udevadm monitor`, FUSE.
+- **Related:** started by `void-session`; `files/etc/runit/core-services/90-media.sh`;
+  `files/etc/polkit-1/rules.d/50-void-automount.rules`.
+- **Easy change:** The partition types in `own_partition` that are left alone.
+
+#### `files/usr/bin/void-term`
+- **What:** A POSIX shell script: the terminal chooser.
+- **Does:** Opens the default (cli box, one of your boxes, or host bash), or
+  shows the choices. `d<n>` sets the default, `c` clears it,
+  `--choose` always shows the menu.
+- **Learn:** POSIX sh.
+- **Related:** Mango's Alt+Return and Alt+Ctrl+Return keys, set by
+  `mango_terminal` in `installer/backend/lib.sh`; `system/boxes/`.
+- **Easy change:** Add a choice to the `menu` and `open` functions.
+
+#### `files/etc/runit/core-services/90-media.sh`
+- **What:** A POSIX shell file runit reads at boot.
+- **Does:** Makes `/` a shared mount (so running boxes see disks mounted
+  later), binds `/run/media` (where udisks mounts) onto `/media`, and makes
+  `/run/media/<user>` for every account.
+- **Learn:** mount propagation (`man mount`, "shared subtree").
+- **Related:** `void-automount`, `system/boxes/`.
+- **Easy change:** None.
+
+#### `files/etc/polkit-1/rules.d/50-void-automount.rules`
+- **What:** A polkit rule (JavaScript).
+- **Does:** Lets the person at the computer mount internal disks without a
+  password.
+- **Related:** `void-automount`.
+- **Easy change:** None.
+
+#### `files/usr/libexec/boxes/load-image`, `files/etc/sv/boxes-load/run`
+- **What:** POSIX shell scripts.
+- **Does:** Load the default boxes image from the ISO's saved copy into the
+  shared image store. The installer runs `load-image`; if that fails, the
+  `boxes-load` service does it at the first boot and then turns itself off.
+- **Related:** `installer/backend/hooks/65-boxes.sh`.
+- **Easy change:** None.
 
 #### `files/usr/libexec/elogind/elogind.wrapper`
 - **What:** A fixed copy of a start script from the `elogind` package.

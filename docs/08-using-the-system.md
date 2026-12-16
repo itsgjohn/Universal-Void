@@ -4,8 +4,41 @@
 
 There is no graphical login screen. Log in on **screen 1** (the first text
 screen) and Mango with Noctalia starts by itself. When Mango quits, you get a
-shell (`sh`; fish if you install it). Logging in on any other screen (Ctrl+Alt+F2…) or over ssh gives a
-normal shell.
+bash shell. Logging in on any other screen (Ctrl+Alt+F2…) or over ssh gives a
+normal bash shell. bash is the login and script shell; fish, tmux, helix,
+yazi and the other terminal tools live in your boxes, not on the system.
+
+## The terminal
+
+**Alt+Return** opens a terminal that asks what to open:
+
+1. **cli**: the `cli` box, your terminal tools with the whole system visible.
+2. **boxes**: one of your boxes, from a list.
+3. **host**: plain bash on this computer, outside any box.
+
+Type `d1` (or `d2`, `d3`) to open that choice and make it the default: from
+then on Alt+Return opens it straight away. **Alt+Ctrl+Return** always shows
+the choices, and `c` there clears the default. The default is kept in
+`~/.config/void-term/default`.
+
+## Boxes
+
+`boxes` makes Podman containers for your account from templates (`cli`, `gui`,
+`vm`); `boxes help` lists the commands, and `/usr/local/share/boxes/README.md`
+explains them. The image is shared by every account (in
+`/usr/lib/containers/storage`); each account has its own boxes. The installer
+writes your image choice to `/etc/boxes/boxes.conf`; change the `image` line
+there to switch, or set `image = none` to have no image. Boxes are started at
+every login (`boxes start`), so they see the new desktop and sound.
+
+## Drives and phones
+
+Disks inside the computer and plugged-in drives are mounted under
+`/media/<you>` when you log in or plug them in, and a notification says where.
+Partitions the system uses (in `/etc/fstab`, EFI, Windows recovery) are left
+alone. iPhones (unlock and tap Trust) and Android phones (choose File
+transfer) are mounted there too, and unmounted when you unplug them. Running
+boxes see new drives as they appear.
 
 ## Disk layout
 

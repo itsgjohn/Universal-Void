@@ -174,10 +174,10 @@ fn languagesReview(m: *const Model) []const u8 {
 /// The steps Review's rows edit, in the order the rows are shown: the flow's,
 /// except that the disk layout comes last, beside the rest of the disk lines.
 pub const review_order = [_]StepId{
-    .keyboard,     .switch_key, .locale,        .timezone,
-    .network,      .dotfiles,   .hardware,      .diskpick,
-    .disk,         .hostname,   .administrator, .root_account,
-    .other_people, .partitions, .custom,
+    .keyboard,     .switch_key,   .locale,     .timezone,
+    .network,      .dotfiles,     .boxes,      .hardware,
+    .diskpick,     .disk,         .hostname,   .administrator,
+    .root_account, .other_people, .partitions, .custom,
 };
 
 /// The rows Review's cursor can reach: those whose step is in the flow and
@@ -302,6 +302,7 @@ pub fn rows(m: *const Model, w: i64) []const u8 {
     // Without a network the backend leaves a note instead of cloning.
     const dots = if (repo.len == 0) i18n.t("none") else if (m.net_online) repo else i18n.tf("{s} · later (offline)", .{repo});
     lines.row(.dotfiles, row(i18n.t("dotfiles"), dots, w), false);
+    lines.row(.boxes, row(i18n.t("boxes"), @import("boxes.zig").reviewLabel(m), w), false);
     lines.row(.hardware, row(i18n.t("firmware"), "UEFI", w), false);
     // The target and what happens to it stay on every grid.
     lines.row(.diskpick, row(i18n.t("disk"), m.disk_dev, w), true);

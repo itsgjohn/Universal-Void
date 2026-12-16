@@ -1,0 +1,6 @@
+# vm: run virtual machines from the terminal with the `vm` command.
+# Everything gui has, plus /dev/kvm. VM disks are kept in ~/VMs.
+from    = gui
+dbus    = none
+device  = /dev/kvm
+helper  = vm

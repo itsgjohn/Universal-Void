@@ -7,7 +7,7 @@
 | **Offline repository** | The folder of packages on the ISO (`/void/repo`), so installing needs no internet. |
 | **TUI** | Text user interface: a full-screen program in a terminal. Here, the installer's screens. |
 | **Backend** | The shell scripts that really install (`installer/backend/`). |
-| **Hook** | One of the nine numbered backend scripts, run in order. |
+| **Hook** | One of the ten numbered backend scripts, run in order. |
 | **`VOID_…` variables** | How the TUI passes your answers to the backend. |
 | **Install plan** | Everything the installer has decided from your answers, in one place (`plan.zig`): whether wiping the disk is allowed, and the `VOID_…` variables sent to the backend. |
 | **Disk target** | The disk choice and its rules (`target.zig`): whole disk or custom, the boot partition, and why a choice is refused. |

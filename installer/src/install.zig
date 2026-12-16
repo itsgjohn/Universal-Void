@@ -8,16 +8,16 @@ const eql = std.mem.eql;
 
 /// The backend's @@STEP ids, in hook order. step_labels names the same stages.
 pub const stages = [_][]const u8{
-    "preflight", "partition", "filesystems", "mount",  "install-packages",
-    "configure", "accounts",  "bootloader",  "finish",
+    "preflight", "partition", "filesystems", "mount",      "install-packages",
+    "configure", "boxes",     "accounts",    "bootloader", "finish",
 };
 
 pub const step_labels = [stages.len][]const u8{
     "Checking the system",                 "Partitioning the disk",
     "Creating filesystems and subvolumes", "Mounting the target",
     "Installing packages",                 "Configuring the system",
-    "Creating accounts",                   "Installing the bootloader",
-    "Finishing up",
+    "Setting up boxes",                    "Creating accounts",
+    "Installing the bootloader",           "Finishing up",
 };
 
 /// The install row of a backend @@STEP id.

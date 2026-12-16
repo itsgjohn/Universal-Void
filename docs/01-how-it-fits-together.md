@@ -62,7 +62,7 @@ everything easier:
 | Talks to the other | Hands every answer over as `VOID_…` variables | Reads only those `VOID_…` variables |
 
 When you confirm on the Review screen, the TUI starts
-`backend/void-install-backend`. That script runs nine small scripts in order,
+`backend/void-install-backend`. That script runs ten small scripts in order,
 `backend/hooks/10-preflight.sh` up to `90-finish.sh`. Each one does one job
 (check, partition, format, mount, install packages, configure, accounts,
 bootloader, finish).
