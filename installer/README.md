@@ -260,9 +260,13 @@ tags (`:test`, `:test-gui`, `:test-vm`). Before merging, put back `:latest`,
 - `.github/workflows/build-iso.yml`: take `claude/access-check` out of the
   push branches
 - `.github/workflows/test-boxes.yml`: the same
+- `.github/workflows/check-iso.yml`: the same
 
 `installer/dev/test-boxes.sh` tests boxes end to end with the real images
 (the Test boxes workflow runs it with rootless Podman).
+`installer/iso/smoke-iso.py` boots a built ISO in QEMU and checks that boxes
+and its image are on it and that the installer reaches the Boxes step (the
+Check ISO workflow runs it on the newest ISO).
 
 ## Live USB (`iso/`)
 
