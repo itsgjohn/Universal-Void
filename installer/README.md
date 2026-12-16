@@ -259,6 +259,10 @@ tags (`:test`, `:test-gui`, `:test-vm`). Before merging, put back `:latest`,
 - `system/files/etc/sv/boxes-load/run`: the fallback name
 - `.github/workflows/build-iso.yml`: take `claude/access-check` out of the
   push branches
+- `.github/workflows/test-boxes.yml`: the same
+
+`installer/dev/test-boxes.sh` tests boxes end to end with the real images
+(the Test boxes workflow runs it with rootless Podman).
 
 ## Live USB (`iso/`)
 

@@ -1,0 +1,63 @@
+name: Test boxes
+
+# Makes real boxes with rootless Podman from the Podman-Image images that
+# boxes.conf names, using system/boxes/ as the installer would install it.
+on:
+  push:
+    # TEST-TAGS: the test branch is tested too, until it is merged.
+    branches: [main, claude/access-check]
+    paths:
+      - "system/boxes/**"
+      - "installer/dev/test-boxes.sh"
+      - ".github/workflows/test-boxes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  boxes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install what boxes needs on the host
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q podman crun socat xdg-dbus-proxy netavark aardvark-dns slirp4netns uidmap
+          podman --version
+          podman info --format '{{.Host.OCIRuntime.Name}} {{.Host.NetworkBackend}}'
+
+      - name: Prepare the host as Universal-Void does
+        run: |
+          sudo mount --make-rshared /
+          sudo mkdir -p "/media/$USER"
+          sudo chown "$USER:" "/media/$USER"
+          grep "^$USER:" /etc/subuid /etc/subgid
+
+      - name: Install boxes
+        run: |
+          sudo sh system/boxes/install.sh --prefix /usr/local
+          boxes help | head -3
+
+      - name: Pull the images
+        run: |
+          for t in cli gui vm; do
+            img=$(sed -n "s/^image\.$t[[:space:]]*=[[:space:]]*//p" system/boxes/boxes.conf)
+            [ -n "$img" ] || img=$(sed -n 's/^image[[:space:]]*=[[:space:]]*//p' system/boxes/boxes.conf)
+            echo "$t: $img"
+            podman pull -q "$img"
+          done
+
+      - name: Test boxes end to end
+        run: sh installer/dev/test-boxes.sh
