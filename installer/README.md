@@ -257,6 +257,8 @@ tags (`:test`, `:test-gui`, `:test-vm`). Before merging, put back `:latest`,
 - `installer/iso/get-boxes-image.sh`: the default image
 - `installer/backend/lib.sh`: `BOXES_DEFAULT_IMAGE`
 - `system/files/etc/sv/boxes-load/run`: the fallback name
+- `.github/workflows/build-iso.yml`: take `claude/access-check` out of the
+  push branches
 
 ## Live USB (`iso/`)
 

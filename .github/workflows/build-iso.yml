@@ -9,7 +9,8 @@ name: Build ISO
 
 on:
   push:
-    branches: [main]
+    # TEST-TAGS: the test branch builds too, until it is merged.
+    branches: [main, claude/access-check]
     paths-ignore:
       - "docs/**"
       - "**.md"
