@@ -13,6 +13,7 @@
 Needs xorriso, qemu-system-x86_64, python3-pexpect and root or sudo (it
 loop-mounts the live system read-only). The serial output goes to build/iso-smoke.log.
 """
+import glob
 import os
 import re
 import shutil
@@ -82,9 +83,13 @@ def check_contents(iso, tmp):
         sudo(["mount", "-o", "loop,ro", sq, outer])
         mounted.append(outer)
         root = outer
-        ext = os.path.join(outer, "LiveOS", "ext3fs.img")
-        if os.path.exists(ext):  # mklive: an ext image inside the squashfs
-            sudo(["mount", "-o", "loop,ro", ext, inner])
+        if not os.path.isdir(os.path.join(outer, "usr")):
+            # dracut's live layout: a filesystem image (ext3fs.img or
+            # rootfs.img) inside the squashfs.
+            imgs = sorted(glob.glob(os.path.join(outer, "LiveOS", "*.img")))
+            if not imgs:
+                fail(f"no system in the squashfs; it holds: {' '.join(sorted(os.listdir(outer)))}")
+            sudo(["mount", "-o", "loop,ro", imgs[0], inner])
             mounted.append(inner)
             root = inner
         setup = root + SETUP
