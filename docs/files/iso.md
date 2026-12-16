@@ -16,6 +16,7 @@
   `build-iso.py`.
 - **Does:** Copies `system/` to `build/system` and saves the default boxes
   image (`BOXES_IMAGE`) there with `skopeo`, so an offline install can preload
+  it. If the image can't be saved (not published yet), it carries on without
   it. The workflow then builds with `--system build/system`.
 - **Learn:** skopeo, OCI archives.
 - **Related:** `installer/backend/hooks/65-boxes.sh`.

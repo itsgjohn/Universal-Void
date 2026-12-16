@@ -5,7 +5,8 @@
 #   OUT/images/podman-image.oci.tar the default image, saved as one file
 #   OUT/images/podman-image.ref     its name
 # Then: python3 installer/iso/build-iso.py --system OUT
-# Run it from the repository root. Needs skopeo.
+# Run it from the repository root. Needs skopeo. When the image cannot be
+# saved, OUT is made without it and the ISO is built all the same.
 #   BOXES_IMAGE  default ghcr.io/itsgjohn/podman-image:latest
 #   REGISTRY_USER, REGISTRY_TOKEN  sign in to the registry (optional)
 set -eu
@@ -32,6 +33,12 @@ set -- copy --quiet
 if [ -n "${REGISTRY_USER:-}" ] && [ -n "${REGISTRY_TOKEN:-}" ]; then
     set -- "$@" --src-creds "$REGISTRY_USER:$REGISTRY_TOKEN"
 fi
-skopeo "$@" "docker://$image" "oci-archive:$out/images/podman-image.oci.tar:$image"
+if ! skopeo "$@" "docker://$image" "oci-archive:$out/images/podman-image.oci.tar:$image"; then
+    # No image yet (for example, not published): build the ISO without it.
+    # Installs then download the image the first time boxes is used.
+    rm -rf "$out/images"
+    echo "get-boxes-image.sh: could not save $image; the ISO carries no boxes image" >&2
+    exit 0
+fi
 printf '%s\n' "$image" >"$out/images/podman-image.ref"
 echo "get-boxes-image.sh: $out ready ($(du -sh "$out/images/podman-image.oci.tar" | cut -f1) image)"
