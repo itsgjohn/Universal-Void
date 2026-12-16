@@ -6,6 +6,8 @@
 # boxes is installed (sh system/boxes/install.sh); it changes your Podman
 # containers and ~/.config/boxes, so run it on a test machine (CI).
 #   BOXES   the boxes command (default: boxes)
+# The commands run inside boxes are quoted on purpose: they expand there.
+# shellcheck disable=SC2016
 set -u
 
 B=${BOXES:-boxes}
