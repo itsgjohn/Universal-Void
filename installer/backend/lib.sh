@@ -280,7 +280,8 @@ unmount_target() {
 
 # The image the default choice uses, unless the ISO's images/podman-image.ref
 # names another.
-BOXES_DEFAULT_IMAGE=ghcr.io/itsgjohn/podman-image:latest
+# TEST-TAGS: back to :latest before merging.
+BOXES_DEFAULT_IMAGE=ghcr.io/itsgjohn/podman-image:test
 
 # The image store every account's Podman reads, read-only, besides its own.
 BOXES_STORE=/usr/lib/containers/storage

@@ -7,12 +7,13 @@
 # Then: python3 installer/iso/build-iso.py --system OUT
 # Run it from the repository root. Needs skopeo. When the image cannot be
 # saved, OUT is made without it and the ISO is built all the same.
-#   BOXES_IMAGE  default ghcr.io/itsgjohn/podman-image:latest
+#   BOXES_IMAGE  default ghcr.io/itsgjohn/podman-image:test (for now)
 #   REGISTRY_USER, REGISTRY_TOKEN  sign in to the registry (optional)
 set -eu
 
 out=${1:-build/system}
-image=${BOXES_IMAGE:-ghcr.io/itsgjohn/podman-image:latest}
+# TEST-TAGS: back to :latest before merging.
+image=${BOXES_IMAGE:-ghcr.io/itsgjohn/podman-image:test}
 
 [ -f system/packages.txt ] || {
     echo "get-boxes-image.sh: run it from the repository root" >&2

@@ -92,7 +92,8 @@ jobs:
       # (boxes itself is in system/boxes/) with the image saved as one file.
       - name: Get the boxes image
         env:
-          BOXES_IMAGE: ghcr.io/itsgjohn/podman-image:latest
+          # TEST-TAGS: back to :latest before merging.
+          BOXES_IMAGE: ghcr.io/itsgjohn/podman-image:test
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: sh installer/iso/get-boxes-image.sh build/system

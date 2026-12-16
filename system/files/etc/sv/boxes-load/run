@@ -7,7 +7,7 @@ ok=1
 for archive in "$dir"/*.oci.tar; do
     [ -f "$archive" ] || continue
     ref=${archive%.oci.tar}.ref
-    name=$(cat "$ref" 2>/dev/null || echo ghcr.io/itsgjohn/podman-image:latest)
+    name=$(cat "$ref" 2>/dev/null || echo ghcr.io/itsgjohn/podman-image:test) # TEST-TAGS: back to :latest
     if /usr/libexec/boxes/load-image "$archive" "$name"; then
         rm -f "$archive" "$ref"
     else

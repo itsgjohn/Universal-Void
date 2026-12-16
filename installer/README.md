@@ -246,6 +246,18 @@ is written there.
 | `VOID_SERIAL_CONSOLE=1` | Set by hand: a login and GRUB on `ttyS0` as well. |
 | `VOID_TARGET`, `VOID_SETUP_DIR`, `VOID_PACKAGES_FILE` | Overrides for testing: mount point (`/mnt`), `system/` folder, package list. |
 
+## Test images
+
+While this branch is tested, boxes and the ISO use the Podman-Image test
+tags (`:test`, `:test-gui`, `:test-vm`). Before merging, put back `:latest`,
+`:gui` and `:vm` in these places (`grep -rn TEST-TAGS` finds them all):
+
+- `system/boxes/boxes.conf`: the `image`, `image.gui` and `image.vm` lines
+- `.github/workflows/build-iso.yml`: `BOXES_IMAGE`
+- `installer/iso/get-boxes-image.sh`: the default image
+- `installer/backend/lib.sh`: `BOXES_DEFAULT_IMAGE`
+- `system/files/etc/sv/boxes-load/run`: the fallback name
+
 ## Live USB (`iso/`)
 
 ```
