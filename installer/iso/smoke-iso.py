@@ -10,8 +10,8 @@
    network, dotfiles) until the Boxes step shows its image choices. Nothing
    is installed: it stops there.
 
-Needs xorriso, squashfs-tools, e2fsprogs (debugfs), qemu-system-x86_64 and
-python3-pexpect. The serial output goes to build/iso-smoke.log.
+Needs xorriso, qemu-system-x86_64, python3-pexpect and root or sudo (it
+loop-mounts the live system read-only). The serial output goes to build/iso-smoke.log.
 """
 import os
 import re
@@ -63,48 +63,52 @@ def extract(iso, inside, dest):
 
 # ── 1. contents ──────────────────────────────────────────────────────────────
 
+def sudo(argv):
+    return run(argv if os.geteuid() == 0 else ["sudo", *argv])
+
+
 def check_contents(iso, tmp):
+    """Mounts the live system read-only (loop devices, so root or sudo) and
+    looks for boxes and its image."""
+    os.makedirs(tmp, exist_ok=True)
     sq = os.path.join(tmp, "squashfs.img")
     extract(iso, "/LiveOS/squashfs.img", sq)
-    listing = run(["unsquashfs", "-l", sq])
-    if "LiveOS/ext3fs.img" in listing:
-        # mklive: an ext filesystem image inside the squashfs.
-        run(["unsquashfs", "-q", "-n", "-d", os.path.join(tmp, "sq"), sq, "LiveOS/ext3fs.img"])
+    outer = os.path.join(tmp, "outer")
+    inner = os.path.join(tmp, "inner")
+    os.makedirs(outer)
+    os.makedirs(inner)
+    mounted = []
+    try:
+        sudo(["mount", "-o", "loop,ro", sq, outer])
+        mounted.append(outer)
+        root = outer
+        ext = os.path.join(outer, "LiveOS", "ext3fs.img")
+        if os.path.exists(ext):  # mklive: an ext image inside the squashfs
+            sudo(["mount", "-o", "loop,ro", ext, inner])
+            mounted.append(inner)
+            root = inner
+        setup = root + SETUP
+        if not os.path.isdir(setup):
+            found = subprocess.run(["sudo", "find", root, "-maxdepth", "6", "-name", "setup",
+                                    "-path", "*void-installer*"], capture_output=True, text=True).stdout
+            fail(f"the live system has no {SETUP}; setup folders found: {found.strip() or 'none'}")
+        for name in ("install.sh", "boxes", "boxes.conf", "templates/cli.box", "helpers/vm"):
+            if not os.path.exists(os.path.join(setup, "boxes", name)):
+                fail(f"the live system has no {SETUP}/boxes/{name}; "
+                     f"setup holds: {' '.join(sorted(os.listdir(setup)))}")
+        say(f"boxes is on the ISO ({SETUP}/boxes)")
+        tar = os.path.join(setup, "images", "podman-image.oci.tar")
+        if os.path.exists(tar):
+            with open(os.path.join(setup, "images", "podman-image.ref")) as f:
+                ref = f.read().strip()
+            mib = os.path.getsize(tar) // (1024 * 1024)
+            say(f"the boxes image is on the ISO: {ref} ({mib} MiB)")
+        else:
+            say("the ISO carries no boxes image (installs download it later)")
+    finally:
+        for m in reversed(mounted):
+            subprocess.run(["sudo", "umount", m])
         os.remove(sq)
-        img = os.path.join(tmp, "sq", "LiveOS", "ext3fs.img")
-
-        def ls(path):
-            out = subprocess.run(["debugfs", "-R", f"ls -l {path}", img],
-                                 capture_output=True, text=True)
-            return out.stdout + out.stderr
-
-        def cat(path):
-            return subprocess.run(["debugfs", "-R", f"cat {path}", img],
-                                  capture_output=True, text=True).stdout
-    else:
-        def ls(path):
-            rel = "squashfs-root" + path
-            return "\n".join(l for l in listing.splitlines() if l.startswith(rel + "/"))
-
-        def cat(path):
-            d = os.path.join(tmp, "one")
-            run(["unsquashfs", "-q", "-n", "-f", "-d", d, sq, path.lstrip("/")])
-            with open(d + path) as f:
-                return f.read()
-
-    boxes = ls(f"{SETUP}/boxes")
-    for name in ("install.sh", "boxes", "boxes.conf"):
-        if name not in boxes:
-            fail(f"the live system has no {SETUP}/boxes/{name}")
-    say(f"boxes is on the ISO ({SETUP}/boxes)")
-    images = ls(f"{SETUP}/images")
-    if "podman-image.oci.tar" in images:
-        ref = cat(f"{SETUP}/images/podman-image.ref").strip()
-        say(f"the boxes image is on the ISO: {ref or '(no name)'}")
-    else:
-        say("the ISO carries no boxes image (installs download it later)")
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp, exist_ok=True)
 
 
 # ── 2. boot to the Boxes step ────────────────────────────────────────────────
@@ -228,7 +232,7 @@ def main():
         fail(f"no ISO at {iso}")
     tmp = tempfile.mkdtemp(prefix="smoke-iso-", dir=os.path.dirname(iso))
     try:
-        check_contents(iso, tmp)
+        check_contents(iso, os.path.join(tmp, "contents"))
         boot(iso, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

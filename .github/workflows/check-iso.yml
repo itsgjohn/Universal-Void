@@ -38,7 +38,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect squashfs-tools e2fsprogs
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect
 
       - name: Download the ISO
         env:
