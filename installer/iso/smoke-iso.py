@@ -222,11 +222,18 @@ def boot(iso, tmp):
             fail("the Boxes step shows no default image choice")
         say("step: Boxes")
         print(s.text())
+        # 2 picks "My own image"; enter opens its text box; esc goes back.
         s.press("2")
+        if not s.wait("▸ My own image", 10):
+            fail("2 did not pick 'My own image'")
+        s.press("\r")
         if not s.wait("Image name, for example", 10):
-            fail("the own-image choice did not show")
-        s.pump(2)
+            fail("enter on 'My own image' did not ask for an image name")
         print(s.text())
+        s.press("\x1b")
+        if not s.wait("▸ My own image", 10):
+            fail("esc did not go back to the image choices")
+        say("own image: asks for a name, and esc goes back")
         say("the Boxes step reached; stopping before anything is installed")
     finally:
         vm.terminate(force=True)
