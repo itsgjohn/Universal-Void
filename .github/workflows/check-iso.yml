@@ -38,7 +38,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect python3-pyte
 
       - name: Download the ISO
         env:

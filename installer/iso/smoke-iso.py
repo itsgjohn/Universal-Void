@@ -10,7 +10,7 @@
    network, dotfiles) until the Boxes step shows its image choices. Nothing
    is installed: it stops there.
 
-Needs xorriso, qemu-system-x86_64, python3-pexpect and root or sudo (it
+Needs xorriso, qemu-system-x86_64, python3-pexpect, python3-pyte and root or sudo (it
 loop-mounts the live system read-only). The serial output goes to build/iso-smoke.log.
 """
 import glob
@@ -23,16 +23,12 @@ import tempfile
 import time
 
 import pexpect
+import pyte
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOG = os.path.join(ROOT, "build", "iso-smoke.log")
 SETUP = "/usr/lib/void-installer/backend/setup"
-
-# Escape sequences; then whitespace is dropped too, so text matches however
-# the screen was drawn.
-ANSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78]")
-
 
 def say(msg):
     print(f"smoke-iso: {msg}", flush=True)
@@ -44,14 +40,10 @@ SCREEN = None  # the Screen being read, to show its end when a check fails
 def fail(msg):
     say(f"FAILED: {msg}")
     if SCREEN is not None:
-        tail = ANSI.sub(b" ", SCREEN.data[-6000:]).decode(errors="replace")
-        print("---- the end of the serial output, escape codes removed ----")
-        print(re.sub(r"[ \t]+", " ", tail))
+        print("---- the screen ----")
+        print(SCREEN.text())
+        print("--------------------")
     sys.exit(1)
-
-
-def flat(data):
-    return re.sub(rb"\s+", b"", ANSI.sub(b"", data)).decode(errors="replace")
 
 
 def run(argv, **kw):
@@ -126,42 +118,51 @@ def accel():
 
 
 class Screen:
-    """The VM's serial output, read as it comes."""
+    """The VM's serial console as a terminal (pyte), read as output comes.
+    The installer sees no size on a serial line and draws 80x24."""
 
     def __init__(self, vm):
         self.vm = vm
         self.data = b""
-        self.mark = 0
+        self.term = pyte.Screen(80, 24)
+        self.stream = pyte.ByteStream(self.term)
 
     def pump(self, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             try:
-                self.data += self.vm.read_nonblocking(65536, timeout=0.5)
+                got = self.vm.read_nonblocking(65536, timeout=0.5)
             except pexpect.TIMEOUT:
-                pass
+                continue
             except pexpect.EOF:
                 fail("the VM stopped")
+            self.data += got
+            self.stream.feed(got)
 
-    def since_mark(self):
-        return flat(self.data[self.mark:])
+    def text(self):
+        return "\n".join(line.rstrip() for line in self.term.display)
 
-    def wait(self, text, seconds, poke=None, every=3):
-        """Waits until text is drawn after the last key; sends poke now and
-        then while waiting."""
-        want = re.sub(r"\s+", "", text)
+    def shows(self, text):
+        flat_screen = re.sub(r"\s+", " ", self.text())
+        return re.sub(r"\s+", " ", text) in flat_screen
+
+    def wait(self, text, seconds, poke=None, every=5):
+        """Waits until the screen shows text; sends poke every few seconds
+        while waiting."""
         end = time.monotonic() + seconds
+        last = time.monotonic()
         while time.monotonic() < end:
             self.pump(1)
-            if want in self.since_mark():
+            if self.shows(text):
                 return True
-            if poke is not None and int(end - time.monotonic()) % every == 0:
+            if poke is not None and time.monotonic() - last >= every:
                 self.vm.send(poke)
+                last = time.monotonic()
         return False
 
     def press(self, key):
-        self.mark = len(self.data)
         self.vm.send(key)
+        self.pump(1)
 
 
 def boot(iso, tmp):
@@ -192,36 +193,40 @@ def boot(iso, tmp):
     s = SCREEN = Screen(vm)
     try:
         # The intro animation ends on a key; then the welcome box.
-        if not s.wait("Thank you for installing Void", 600, poke="x", every=5):
+        if not s.wait("Thank you for installing Void", 600, poke="x"):
             fail("the installer's welcome screen never showed")
         say("welcome screen")
-        steps = [
-            ("Keyboard layout", "\r"),
-            ("System locale", "\r"),
-            ("Time zone", "\r"),
-            ("Network", "\r"),
-            ("Dotfiles", "\r"),
-        ]
+        s.pump(3)
+        # enter continues; pressed again if the welcome was still moving in.
         s.press("\r")
-        for title, key in steps:
-            if not s.wait(title, 60):
-                fail(f"the '{title}' step never showed")
+        if not s.wait("Keyboard layout", 60, poke="\r", every=10):
+            fail("the 'Keyboard layout' step never showed")
+        for title, nxt in [
+            ("Keyboard layout", "System locale"),
+            ("System locale", "Time zone"),
+            ("Time zone", "Network"),
+            ("Network", "Dotfiles"),
+            ("Dotfiles", "Pick the image"),
+        ]:
             say(f"step: {title}")
-            s.press(key)
-            if title == "Network" and not s.wait("Dotfiles", 10):
-                # Not connected: s continues without a network.
-                s.press("s")
-                if not s.wait("Dotfiles", 20):
-                    fail("could not get past the Network step")
-        if not s.wait("Pick the image", 60):
-            fail("the Boxes step never showed")
-        if "Defaultimage" not in flat(s.data[-50000:]):
+            s.pump(1)
+            s.press("\r")
+            if s.wait(nxt, 20):
+                continue
+            if title == "Network":
+                s.press("s")  # not connected: continue without a network
+                if s.wait(nxt, 20):
+                    continue
+            fail(f"enter on '{title}' did not lead to '{nxt}'")
+        if not s.shows("Default image"):
             fail("the Boxes step shows no default image choice")
-        say("step: Boxes, with the default image, your own image and none")
-        # Look at the other two choices, then leave everything as it was.
+        say("step: Boxes")
+        print(s.text())
         s.press("2")
-        if not s.wait("image", 10):
+        if not s.wait("Image name, for example", 10):
             fail("the own-image choice did not show")
+        s.pump(2)
+        print(s.text())
         say("the Boxes step reached; stopping before anything is installed")
     finally:
         vm.terminate(force=True)
