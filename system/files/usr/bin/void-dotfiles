@@ -1,11 +1,16 @@
 #!/bin/sh
-# void-dotfiles <url>: puts your dotfiles repository straight into ~/.config.
-# ~/.config already exists, so a plain git clone into it fails. Instead this
-# turns ~/.config into the repository: git init, fetch, then check out the
-# repository's default branch. A file already there that the checkout would
-# replace is renamed to NAME.bak first (NAME.bak.1, .2, ... if that is taken),
-# so nothing of yours is lost. Files the repository doesn't have are left alone.
-# The installer runs it as you at the end of the install; you can run it later.
+# void-dotfiles <url>: puts your dotfiles repository over your home folder, as
+# a bare repository. Git's data goes in ~/.config/dotfiles.git and the files go
+# where they belong in ~ (~/.config/..., ~/.local/...), so one repository
+# covers both, with no .git in ~ and no links.
+#   1. git clone --bare <url> ~/.config/dotfiles.git
+#   2. check out its default branch with --work-tree=$HOME; a file already in
+#      the way is renamed to NAME.bak first (NAME.bak.1, .2, ... if taken)
+#   3. status.showUntrackedFiles=no, so a status lists only your dotfiles
+# Afterwards use git --git-dir=$HOME/.config/dotfiles.git --work-tree=$HOME
+# (the dotfiles' `dot` command) in place of git. Files the repository doesn't
+# have are left alone. The installer runs this as you at the end of the
+# install; you can run it later.
 set -eu
 
 die() {
@@ -16,13 +21,24 @@ die() {
 [ $# -eq 1 ] && [ -n "$1" ] || die "usage: void-dotfiles <git repository url>"
 url=$1
 command -v git >/dev/null 2>&1 || die "git is not installed"
+[ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "no home folder"
 
-dir=${XDG_CONFIG_HOME:-$HOME/.config}
-mkdir -p -- "$dir"
-cd -- "$dir"
-[ ! -e .git ] || die "$dir is already a git repository; nothing changed"
+gd=$HOME/.config/dotfiles.git
+[ ! -e "$gd" ] || die "$gd already exists; nothing changed"
+mkdir -p -- "$HOME/.config"
+dot() { git --git-dir="$gd" --work-tree="$HOME" "$@"; }
 
-# backup <path>: renames path to path.bak, or the first free path.bak.N.
+# On any failure, take the half-made repository away again. Files already
+# renamed stay as NAME.bak.
+ok=0
+undo() { [ "$ok" = 1 ] || rm -rf -- "$gd"; }
+trap undo EXIT
+
+git clone -q --bare -- "$url" "$gd" || die "could not clone $url"
+branch=$(git --git-dir="$gd" symbolic-ref -q --short HEAD) || die "$url has no default branch"
+git --git-dir="$gd" rev-parse -q --verify HEAD >/dev/null || die "$url is empty"
+
+# backup <path>: renames ~/path to ~/path.bak, or the first free ~/path.bak.N.
 backup() {
 	b=$1.bak
 	n=0
@@ -31,25 +47,13 @@ backup() {
 		b=$1.bak.$n
 	done
 	mv -- "$1" "$b"
-	echo "void-dotfiles: kept your $dir/$1 as $b"
+	echo "void-dotfiles: kept your ~/$1 as ~/$b"
 }
-
-# On any failure, take the half-made repository away again. Files already
-# renamed stay as NAME.bak.
-undo() { [ "$ok" = 1 ] || rm -rf -- "$dir/.git"; }
-ok=0
-trap undo EXIT
-
-git init -q
-git remote add origin "$url"
-git fetch -q origin || die "could not fetch $url"
-git remote set-head origin --auto >/dev/null 2>&1 || true
-ref=$(git symbolic-ref -q refs/remotes/origin/HEAD) || die "$url has no default branch"
-branch=${ref#refs/remotes/origin/}
 
 # Move aside whatever is in the way of each file in the repository: the file
 # itself, or a file (not a directory) where the repository has a directory.
-git -c core.quotePath=false ls-tree -r --name-only "$ref" | while IFS= read -r f; do
+cd -- "$HOME"
+git --git-dir="$gd" -c core.quotePath=false ls-tree -r --name-only HEAD | while IFS= read -r f; do
 	p=
 	rest=$f
 	while :; do
@@ -67,6 +71,11 @@ git -c core.quotePath=false ls-tree -r --name-only "$ref" | while IFS= read -r f
 	done
 done
 
-git checkout -q -b "$branch" --track "origin/$branch"
+dot checkout -q -f HEAD -- .
+dot config status.showUntrackedFiles no
+# A bare clone has no origin/* branches; add them so pull and push work.
+dot config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+dot fetch -q origin
+dot branch -q --set-upstream-to="origin/$branch" "$branch"
 ok=1
-echo "void-dotfiles: $dir now holds $url ($branch)"
+echo "void-dotfiles: your home now holds $url ($branch); its data is in $gd"

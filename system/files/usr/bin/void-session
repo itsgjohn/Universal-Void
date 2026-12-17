@@ -6,8 +6,8 @@
 set -eu
 
 # The login environment, as a login shell would read it: /etc/profile sets PATH
-# and runs /etc/profile.d (void-user-bin.sh adds ~/.local/bin and
-# ~/.config/bin). Without it Mango and its terminals miss those folders.
+# and runs /etc/profile.d (void-user-bin.sh adds ~/.local/bin). Without it
+# Mango and its terminals miss that folder.
 if [ -r /etc/profile ]; then
     set +eu
     # shellcheck disable=SC1091

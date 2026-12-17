@@ -119,9 +119,10 @@ pub const default_dotfiles = "https://github.com/itsgjohn/dotfiles";
 ```
 
 Use `""` (empty) to suggest none. Some tests contain the URL too: run the
-tests and update the saved screens. The repository must be public. It becomes
-`~/.config` itself, so its files sit where they go inside `~/.config` (for
-example `fish/config.fish`), with no install or link script.
+tests and update the saved screens. The repository must be public. It is checked out
+over your home folder, so its files sit where they go in `~` (for example
+`.config/fish/config.fish` and `.local/bin/dot`), with no install or link
+script.
 
 ### The smallest disk the installer accepts
 

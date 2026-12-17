@@ -87,11 +87,13 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 
 #### `files/usr/bin/void-dotfiles`
 - **What:** A POSIX shell script: `void-dotfiles <git url>`.
-- **Does:** Makes `~/.config` your dotfiles repository: `git init` there,
-  fetch, then check out the repository's default branch. A file in the way is
-  renamed to `NAME.bak` (or `NAME.bak.1`, ...) first; other files stay. Refuses
-  when `~/.config` is already a repository, and removes its half-made `.git`
-  if anything fails.
+- **Does:** Clones your dotfiles repository bare into
+  `~/.config/dotfiles.git`, checks its default branch out over your home
+  (`--work-tree=$HOME`), sets `status.showUntrackedFiles=no` and links the
+  branch to `origin` so pull and push work. A file in the way is renamed to
+  `NAME.bak` (or `NAME.bak.1`, ...) first; other files stay. Refuses when
+  `~/.config/dotfiles.git` exists, and removes a half-made one if anything
+  fails.
 - **Learn:** POSIX sh, git plumbing.
 - **Related:** `installer/backend/hooks/90-finish.sh` runs it as you at the
   end of the install; `~/DOTFILES.txt` tells you to run it later when offline.
@@ -99,8 +101,8 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 
 #### `files/etc/profile.d/void-user-bin.sh`
 - **What:** A POSIX sh snippet read by `/etc/profile` (dash, bash, `void-session`).
-- **Does:** Adds `~/.local/bin` and `~/.config/bin` to the end of `PATH`, once.
-- **Related:** `boxes export-bin` (`~/.local/bin`), the dotfiles' scripts.
+- **Does:** Adds `~/.local/bin` to the end of `PATH`, once.
+- **Related:** `boxes export-bin` and the dotfiles' scripts both put commands there.
 - **Easy change:** Add another folder to its list.
 
 #### `files/usr/bin/void-automount`

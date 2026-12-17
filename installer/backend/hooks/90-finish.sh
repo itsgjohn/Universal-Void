@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts the dotfiles into ~/.config when online (else leaves a note on how
+# Puts the dotfiles into the home folder when online (else leaves a note on how
 # to), takes the first snapshot "fresh install", adds it to the GRUB menu and
 # unmounts.
 set -eu
@@ -22,9 +22,9 @@ To install them, connect to the network, then run:
 
     void-dotfiles $url
 
-It puts the repository straight into ~/.config: git init there, fetch, then
-check out its default branch. A file of yours that it would replace is kept
-as NAME.bak.
+It clones the repository bare into ~/.config/dotfiles.git and checks its
+files out into your home (~/.config, ~/.local, ...). A file of yours that it
+would replace is kept as NAME.bak.
 EOF
 	in_target chown "$user:" "/home/$user/DOTFILES.txt"
 	say "dotfiles: $1; note left in /home/$user/DOTFILES.txt"
@@ -39,9 +39,9 @@ else
 	check_url "$url"
 	cp -L /etc/resolv.conf "$T/etc/resolv.conf" 2>/dev/null || true
 	if in_target su -l -s /bin/sh -c "void-dotfiles '$url'" "$user"; then
-		say "dotfiles: checked out into ~/.config"
+		say "dotfiles: checked out into your home (data in ~/.config/dotfiles.git)"
 	else
-		warn "the dotfiles could not be put into ~/.config"
+		warn "the dotfiles could not be checked out into your home"
 		note "getting $url failed"
 	fi
 fi
