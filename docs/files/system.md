@@ -76,13 +76,32 @@ example, `system/files/etc/sysctl.d/10-zram.conf` becomes
 - **What:** A POSIX shell script. It is every account's login shell.
 - **Does:** On screen 1, it loads your language settings, starts PipeWire
   (sound), WirePlumber and `void-automount`, then Mango. Mango starts
-  Noctalia and `boxes start`. When Mango quits, you get bash. On other screens
-  or over ssh, it just runs bash.
+  Noctalia and `boxes start`. First it reads `/etc/profile`, as a login
+  shell would, so `PATH` includes `/etc/profile.d`. When Mango quits, you get
+  bash. On other screens or over ssh, it just runs bash.
 - **Learn:** POSIX sh, a little about Wayland sessions.
 - **Related:** `installer/backend/hooks/70-accounts.sh` (sets it as login
   shell), `void-automount`.
 - **Easy change:** Add a program to start at every login, next to the
   PipeWire lines.
+
+#### `files/usr/bin/void-dotfiles`
+- **What:** A POSIX shell script: `void-dotfiles <git url>`.
+- **Does:** Makes `~/.config` your dotfiles repository: `git init` there,
+  fetch, then check out the repository's default branch. A file in the way is
+  renamed to `NAME.bak` (or `NAME.bak.1`, ...) first; other files stay. Refuses
+  when `~/.config` is already a repository, and removes its half-made `.git`
+  if anything fails.
+- **Learn:** POSIX sh, git plumbing.
+- **Related:** `installer/backend/hooks/90-finish.sh` runs it as you at the
+  end of the install; `~/DOTFILES.txt` tells you to run it later when offline.
+- **Easy change:** The `.bak` naming, in `backup()`.
+
+#### `files/etc/profile.d/void-user-bin.sh`
+- **What:** A POSIX sh snippet read by `/etc/profile` (dash, bash, `void-session`).
+- **Does:** Adds `~/.local/bin` and `~/.config/bin` to the end of `PATH`, once.
+- **Related:** `boxes export-bin` (`~/.local/bin`), the dotfiles' scripts.
+- **Easy change:** Add another folder to its list.
 
 #### `files/usr/bin/void-automount`
 - **What:** A POSIX shell script.

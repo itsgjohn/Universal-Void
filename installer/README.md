@@ -209,8 +209,9 @@ files or the mount tree, not variables. Hooks source `backend/lib.sh`;
   read-only image store `/usr/lib/containers/storage`, and loads the default
   image there from the ISO (or leaves it to the `boxes-load` service at the
   first boot).
-- `finish`: clones the dotfiles when online, or leaves a note in the home
-  folder on how to clone them later.
+- `finish`: puts the dotfiles straight into `~/.config` with `void-dotfiles`
+  when online (git init, fetch, checkout; a file it replaces is kept as
+  `NAME.bak`), or leaves a note in the home folder to run it later.
 
 The live USB carries `system/` as `backend/setup/` (`VOID_SETUP_DIR`
 overrides it).

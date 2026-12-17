@@ -675,5 +675,52 @@ else
 fi
 rm -rf "$bx"
 
+# ── void-dotfiles puts a repository straight into ~/.config ──
+
+df=$(mktemp -d)
+if command -v git >/dev/null 2>&1; then
+	vd="$root/../system/files/usr/bin/void-dotfiles"
+	gitq() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+	mkdir -p "$df/repo/fish" "$df/repo/helix" "$df/repo/bin" "$df/home/.config/fish" "$df/home/.config/mango"
+	echo new >"$df/repo/fish/config.fish"
+	echo h >"$df/repo/helix/config.toml"
+	echo b >"$df/repo/bin/hello"
+	printf '/*\n!/.gitignore\n!/fish/\n!/helix/\n!/bin/\n' >"$df/repo/.gitignore"
+	gitq init "$df/repo" && gitq -C "$df/repo" add -A && gitq -C "$df/repo" commit -m one
+	echo old >"$df/home/.config/fish/config.fish"
+	echo mine >"$df/home/.config/mango/config.conf"
+	echo file >"$df/home/.config/helix"
+	echo taken >"$df/home/.config/helix.bak"
+	status=0
+	out=$(HOME=$df/home XDG_CONFIG_HOME='' "$SH" "$vd" "$df/repo" 2>&1) || status=$?
+	c=$df/home/.config
+	if [ "$status" -eq 0 ] && [ "$(cat "$c/fish/config.fish")" = new ] &&
+		[ "$(cat "$c/fish/config.fish.bak")" = old ] && [ "$(cat "$c/helix.bak.1")" = file ] &&
+		[ "$(cat "$c/helix/config.toml")" = h ] && [ "$(cat "$c/mango/config.conf")" = mine ] &&
+		[ "$(git -C "$c" rev-parse --abbrev-ref HEAD)" = main ] &&
+		[ "$(git -C "$c" rev-parse --abbrev-ref '@{u}')" = origin/main ]; then
+		ok
+	else
+		bad "void-dotfiles: checkout into ~/.config: $out"
+	fi
+	status=0
+	out=$(HOME=$df/home XDG_CONFIG_HOME='' "$SH" "$vd" "$df/repo" 2>&1) || status=$?
+	if [ "$status" -ne 0 ]; then ok; else bad "void-dotfiles: a second run over a repository did not refuse"; fi
+	rm -rf "$c/.git"
+	status=0
+	out=$(HOME=$df/home XDG_CONFIG_HOME='' "$SH" "$vd" "$df/nothing" 2>&1) || status=$?
+	if [ "$status" -ne 0 ] && [ ! -e "$c/.git" ]; then ok; else bad "void-dotfiles: a bad url left a repository: $out"; fi
+else
+	echo "(git missing: void-dotfiles not tested)"
+fi
+rm -rf "$df"
+
+# ── /etc/profile.d/void-user-bin.sh puts the user folders after the system ones ──
+
+pf="$root/../system/files/etc/profile.d/void-user-bin.sh"
+# shellcheck disable=SC2016 # $1 and $PATH expand in the child shell
+out=$(HOME=/home/u PATH=/usr/bin:/bin XDG_CONFIG_HOME='' "$SH" -uc '. "$1"; . "$1"; echo "$PATH"' sh "$pf" 2>&1)
+if [ "$out" = /usr/bin:/bin:/home/u/.local/bin:/home/u/.config/bin ]; then ok; else bad "profile.d PATH: $out"; fi
+
 echo "$SH: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

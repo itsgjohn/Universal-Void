@@ -128,8 +128,13 @@ package repository, so be online.
 
 ## Your dotfiles
 
-If the install had internet, the installer cloned your dotfiles repository
-into `~/.dotfiles` and ran its `link.sh`. That script links each file into
-your home folder. Editing `~/.config/...` therefore edits the repository, and
-`git -C ~/.dotfiles diff` shows what you changed. Without internet, the
-installer leaves instructions in `~/DOTFILES.txt` instead.
+If the install had internet, the installer put your dotfiles repository
+straight into `~/.config` with `void-dotfiles`: `~/.config` is the repository.
+Editing `~/.config/...` edits it, and `git -C ~/.config diff` shows what you
+changed. A file that was already there and that the repository replaced is
+kept next to it as `NAME.bak`. Without internet, the installer leaves
+`~/DOTFILES.txt`, which says to run `void-dotfiles <url>` once you are online.
+
+Your login adds `~/.local/bin` (commands that `boxes export-bin` exports) and
+`~/.config/bin` (your dotfiles' scripts) to `PATH`, after the system folders,
+through `/etc/profile.d/void-user-bin.sh`.

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Clones the dotfiles when online (else leaves a note on how to), takes the
-# first snapshot "fresh install", adds it to the GRUB menu and unmounts.
+# Puts the dotfiles into ~/.config when online (else leaves a note on how
+# to), takes the first snapshot "fresh install", adds it to the GRUB menu and
+# unmounts.
 set -eu
 # shellcheck source=../lib.sh disable=SC1091
 . "$(dirname -- "$0")/../lib.sh"
@@ -12,16 +13,18 @@ user=${VOID_USERNAME:-}
 home=$T/home/$user
 url=${VOID_DOTFILES_URL:-}
 
-# note: how to get the dotfiles later, in the user's home.
+# note: how to get the dotfiles later, in the user's home. void-dotfiles is
+# the same command the install runs below.
 note() {
 	cat >"$home/DOTFILES.txt" <<EOF
 Your dotfiles were not installed: $1.
 To install them, connect to the network, then run:
 
-    git clone $url ~/.dotfiles
-    ~/.dotfiles/link.sh
+    void-dotfiles $url
 
-link.sh links each file of the repository into your home.
+It puts the repository straight into ~/.config: git init there, fetch, then
+check out its default branch. A file of yours that it would replace is kept
+as NAME.bak.
 EOF
 	in_target chown "$user:" "/home/$user/DOTFILES.txt"
 	say "dotfiles: $1; note left in /home/$user/DOTFILES.txt"
@@ -35,17 +38,12 @@ elif [ "${VOID_ONLINE:-0}" != 1 ]; then
 else
 	check_url "$url"
 	cp -L /etc/resolv.conf "$T/etc/resolv.conf" 2>/dev/null || true
-	# shellcheck disable=SC2016 # $HOME expands in the script, as the user
-	printf '%s\n' 'set -eu' "git clone -- '$url' \"\$HOME/.dotfiles\"" \
-		'if [ -x "$HOME/.dotfiles/link.sh" ]; then cd "$HOME/.dotfiles" && ./link.sh; fi' \
-		>"$T/tmp/dotfiles.sh"
-	if in_target su -l -s /bin/sh -c 'sh /tmp/dotfiles.sh' "$user"; then
-		say "dotfiles: cloned into ~/.dotfiles and linked"
+	if in_target su -l -s /bin/sh -c "void-dotfiles '$url'" "$user"; then
+		say "dotfiles: checked out into ~/.config"
 	else
-		warn "the dotfiles could not be cloned or linked"
-		note "cloning $url failed"
+		warn "the dotfiles could not be put into ~/.config"
+		note "getting $url failed"
 	fi
-	rm -f "$T/tmp/dotfiles.sh"
 fi
 
 # The first snapshot: the system as installed, to roll back to.

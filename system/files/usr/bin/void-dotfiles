@@ -1,0 +1,72 @@
+#!/bin/sh
+# void-dotfiles <url>: puts your dotfiles repository straight into ~/.config.
+# ~/.config already exists, so a plain git clone into it fails. Instead this
+# turns ~/.config into the repository: git init, fetch, then check out the
+# repository's default branch. A file already there that the checkout would
+# replace is renamed to NAME.bak first (NAME.bak.1, .2, ... if that is taken),
+# so nothing of yours is lost. Files the repository doesn't have are left alone.
+# The installer runs it as you at the end of the install; you can run it later.
+set -eu
+
+die() {
+	echo "void-dotfiles: $*" >&2
+	exit 1
+}
+
+[ $# -eq 1 ] && [ -n "$1" ] || die "usage: void-dotfiles <git repository url>"
+url=$1
+command -v git >/dev/null 2>&1 || die "git is not installed"
+
+dir=${XDG_CONFIG_HOME:-$HOME/.config}
+mkdir -p -- "$dir"
+cd -- "$dir"
+[ ! -e .git ] || die "$dir is already a git repository; nothing changed"
+
+# backup <path>: renames path to path.bak, or the first free path.bak.N.
+backup() {
+	b=$1.bak
+	n=0
+	while [ -e "$b" ] || [ -L "$b" ]; do
+		n=$((n + 1))
+		b=$1.bak.$n
+	done
+	mv -- "$1" "$b"
+	echo "void-dotfiles: kept your $dir/$1 as $b"
+}
+
+# On any failure, take the half-made repository away again. Files already
+# renamed stay as NAME.bak.
+undo() { [ "$ok" = 1 ] || rm -rf -- "$dir/.git"; }
+ok=0
+trap undo EXIT
+
+git init -q
+git remote add origin "$url"
+git fetch -q origin || die "could not fetch $url"
+git remote set-head origin --auto >/dev/null 2>&1 || true
+ref=$(git symbolic-ref -q refs/remotes/origin/HEAD) || die "$url has no default branch"
+branch=${ref#refs/remotes/origin/}
+
+# Move aside whatever is in the way of each file in the repository: the file
+# itself, or a file (not a directory) where the repository has a directory.
+git -c core.quotePath=false ls-tree -r --name-only "$ref" | while IFS= read -r f; do
+	p=
+	rest=$f
+	while :; do
+		part=${rest%%/*}
+		p=${p:+$p/}$part
+		if [ "$part" = "$rest" ]; then
+			if [ -e "$p" ] || [ -L "$p" ]; then backup "$p"; fi
+			break
+		fi
+		if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then
+			backup "$p"
+			break
+		fi
+		rest=${rest#*/}
+	done
+done
+
+git checkout -q -b "$branch" --track "origin/$branch"
+ok=1
+echo "void-dotfiles: $dir now holds $url ($branch)"

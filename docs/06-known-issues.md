@@ -26,8 +26,7 @@ tested yet.
   `xkb_rules_layout=us` instead.
 - `apps.conf` binds Super+Space to `rofi` and Super+S to `firefox`. Neither is
   installed: add them to `system/packages.txt`, or change the keys.
-- The repository must stay **public**, and its `link.sh` must stay
-  executable, or the installer can't use it.
+- The repository must stay **public**, or the installer can't fetch it.
 
 ## Updates can undo two fixes
 

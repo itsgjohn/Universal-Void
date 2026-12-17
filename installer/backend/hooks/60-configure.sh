@@ -55,7 +55,7 @@ say "locales: $(grep -v '^#' "$T/etc/default/libc-locales" | awk '{ print $1 }' 
 # --- System files and snap -------------------------------------------------
 run cp -R "$setup/files/." "$T/"
 install -m 0755 "$setup/bin/snap" "$T/usr/bin/snap"
-for f in usr/bin/void-session usr/bin/void-automount usr/bin/void-term usr/bin/firmware-prune \
+for f in usr/bin/void-session usr/bin/void-automount usr/bin/void-term usr/bin/void-dotfiles usr/bin/firmware-prune \
 	usr/libexec/elogind/elogind.wrapper usr/libexec/boxes/load-image \
 	etc/sv/zram/run etc/sv/zram/finish etc/sv/agetty-generic/run etc/sv/boxes-load/run; do
 	[ ! -f "$T/$f" ] || chmod 0755 "$T/$f"

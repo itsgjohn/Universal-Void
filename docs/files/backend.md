@@ -44,7 +44,7 @@ hook passes to the next is what it wrote to the disk under `/mnt`.
 | `65-boxes.sh` | Installs boxes from `system/boxes/`, writes `/etc/boxes/boxes.conf` for your image choice, sets up the shared image store and loads the default image from the ISO (or pulls your own image when online). Never fails the install over the image. | The messages it prints |
 | `70-accounts.sh` | Creates your administrator account and the other people, sets their passwords (already encrypted by the installer), locks root or sets its password. | Nothing simple |
 | `80-bootloader.sh` | Installs GRUB onto the EFI partition (also as the fallback `EFI/BOOT/BOOTX64.EFI` on a whole disk), turns on os-prober so Windows shows in the menu, writes the menu and checks it boots `@`. | GRUB settings it writes to `/etc/default/grub` |
-| `90-finish.sh` | Dotfiles: if online, clones them and runs their `link.sh`; otherwise leaves `~/DOTFILES.txt`. Takes the first snapshot "fresh install", rewrites the GRUB menu so the snapshot shows, unmounts. | The text in `DOTFILES.txt` |
+| `90-finish.sh` | Dotfiles: if online, runs `void-dotfiles <url>` as you, which makes `~/.config` the repository (git init, fetch, checkout; clashing files kept as `.bak`); otherwise leaves `~/DOTFILES.txt` saying to run it later. Takes the first snapshot "fresh install", rewrites the GRUB menu so the snapshot shows, unmounts. | The text in `DOTFILES.txt` |
 
 **Learn (for all hooks):** POSIX sh, then partitioning (`sfdisk`), Btrfs,
 xbps, runit and GRUB as you go. When you add or rename a hook, the same name

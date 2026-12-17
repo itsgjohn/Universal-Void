@@ -5,6 +5,16 @@
 # (fish, tmux, helix...) live in the boxes, not on the host.
 set -eu
 
+# The login environment, as a login shell would read it: /etc/profile sets PATH
+# and runs /etc/profile.d (void-user-bin.sh adds ~/.local/bin and
+# ~/.config/bin). Without it Mango and its terminals miss those folders.
+if [ -r /etc/profile ]; then
+    set +eu
+    # shellcheck disable=SC1091
+    . /etc/profile
+    set -eu
+fi
+
 # The system language. Login does not set it for this shell, and without it the
 # desktop runs in the C locale.
 if [ -r /etc/locale.conf ]; then
