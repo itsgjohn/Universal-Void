@@ -25,6 +25,9 @@ hook passes to the next is what it wrote to the disk under `/mnt`.
   (run a command inside the new system), `setup_dir` (where `system/` is),
   reading the package list, `fstab_lines` (writes `/etc/fstab`),
   `mango_launcher`, `groups_for` (an account's groups), name checks, and more.
+  `void-sync` loads it too, so the installer and `void-sync` share
+  `services`, `exec_files`, `mango_autostart`, `add_shell` and
+  `sudo_wheel_rule`.
   Each function has a comment above it.
 - **Learn:** POSIX sh functions.
 - **Related:** every hook; tested by `installer/dev/test-backend.sh`.

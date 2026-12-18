@@ -222,6 +222,37 @@ mango_terminal() {
 		printf '%s\n' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose' >>"$1"
 }
 
+# exec_files: the system files (under files/) that are programs, mode 0755.
+exec_files() {
+	echo usr/bin/void-session usr/bin/void-automount usr/bin/void-term usr/bin/void-dotfiles \
+		usr/bin/firmware-prune usr/libexec/elogind/elogind.wrapper usr/libexec/boxes/load-image \
+		etc/sv/zram/run etc/sv/zram/finish etc/sv/agetty-generic/run etc/sv/boxes-load/run
+}
+
+# mango_autostart <config>: Mango starts Noctalia and `boxes start` (boxes
+# pick up this session's Wayland and sound sockets) with every session.
+mango_autostart() {
+	grep -qE '^[[:space:]]*exec_once[[:space:]]*=[[:space:]]*noctalia([[:space:]]|$)' "$1" ||
+		printf '\nexec_once=noctalia\n' >>"$1"
+	grep -q 'exec_once=boxes start' "$1" ||
+		printf '%s\n' 'exec_once=boxes start' >>"$1"
+}
+
+# add_shell <shells file> <shell>: lists shell in /etc/shells, once.
+add_shell() {
+	grep -qxF "$2" "$1" 2>/dev/null || echo "$2" >>"$1"
+}
+
+# sudo_wheel_rule: the sudoers line that lets the wheel group use sudo.
+sudo_wheel_rule() {
+	echo '%wheel ALL=(ALL:ALL) ALL'
+}
+
+# services: the runit services the system turns on, in order.
+services() {
+	echo udevd dbus elogind polkitd NetworkManager usbmuxd zram grub-btrfs
+}
+
 # groups_for <role> <permissions>: the groups of an account, comma separated.
 # Roles: admin (adds wheel, for sudo) or standard. Permissions (comma list):
 # devices, audio, virtualization, containers (subuid ranges, no group).

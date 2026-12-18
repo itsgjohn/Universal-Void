@@ -1,0 +1,644 @@
+#!/bin/sh
+# void-sync: brings an existing Void Linux system up to what the installer
+# sets up, without reinstalling. Run it from a checkout of this repository:
+#
+#   sudo sh void-sync             asks before each part
+#   sh void-sync --dry-run        shows what it would change; needs no root
+#   sudo sh void-sync --yes       takes every default answer
+#   sudo sh void-sync --user NAME only this account (may be repeated)
+#   sudo sh void-sync --root DIR  a system mounted at DIR (also used by tests)
+#
+# It never touches disks, partitions, Btrfs subvolumes or the bootloader, and
+# it never installs fish on the host. It asks before each part, shows each file
+# it would add or replace, and keeps every file it replaces as NAME.bak (or
+# NAME.bak.1, ...). A second run changes nothing. The output is also kept in
+# /var/log/void-sync.log.
+#
+# It shares the installer's code (installer/backend/lib.sh) and files
+# (system/), so it follows whatever the installer does. Which part brings each
+# system file is listed in system/sync.list.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+VOID_SETUP_DIR=${VOID_SETUP_DIR:-$here/system}
+export VOID_SETUP_DIR
+# shellcheck source=installer/backend/lib.sh disable=SC1091
+. "$here/installer/backend/lib.sh"
+STAGE=sync
+# A part's name, without the installer's progress line.
+step() { STAGE=$1; }
+
+usage() {
+	echo "usage: sh void-sync [--dry-run] [--yes] [--user NAME]... [--root DIR]" >&2
+	exit 2
+}
+
+DRY=0
+YES=0
+R=
+USERS=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--dry-run | -n) DRY=1 ;;
+	--yes | -y) YES=1 ;;
+	--user)
+		[ $# -ge 2 ] || usage
+		USERS="$USERS $2"
+		shift
+		;;
+	--root)
+		[ $# -ge 2 ] || usage
+		R=${2%/}
+		shift
+		;;
+	-h | --help) usage ;;
+	*) usage ;;
+	esac
+	shift
+done
+
+SETUP=$VOID_SETUP_DIR
+FILES=$SETUP/files
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+PENDING=$WORK/pending
+: >"$PENDING"
+CHANGES=0
+N=0
+
+# --- Asking ----------------------------------------------------------------
+
+# ask <question> <y|n>: succeeds on yes. --yes takes the default; a dry run
+# shows every part as if the answer were yes.
+ask() {
+	if [ "$DRY" = 1 ]; then
+		say "? $1 (dry run: yes)"
+		return 0
+	fi
+	if [ "$YES" = 1 ]; then
+		if [ "$2" = y ]; then say "? $1 yes"; else say "? $1 no"; fi
+		[ "$2" = y ]
+		return
+	fi
+	if [ "$2" = y ]; then hint='[Y/n]'; else hint='[y/N]'; fi
+	while :; do
+		printf '[%s] ? %s %s ' "$STAGE" "$1" "$hint"
+		a=
+		IFS= read -r a <&3 || a=
+		case $a in
+		'') [ "$2" = y ]; return ;;
+		[Yy] | [Yy][Ee][Ss]) return 0 ;;
+		[Nn] | [Nn][Oo]) return 1 ;;
+		esac
+	done
+}
+
+# ask_text <question> <default>: sets $answer.
+ask_text() {
+	answer=$2
+	if [ "$DRY" = 1 ] || [ "$YES" = 1 ]; then
+		say "? $1 ${2:-(empty)}"
+		return 0
+	fi
+	printf '[%s] ? %s [%s] ' "$STAGE" "$1" "$2"
+	a=
+	IFS= read -r a <&3 || a=
+	[ -z "$a" ] || answer=$a
+}
+
+# --- Changing --------------------------------------------------------------
+
+counted() { CHANGES=$((CHANGES + 1)); }
+
+# act <description> <command>...: runs a command, or shows it in a dry run.
+act() {
+	d=$1
+	shift
+	counted
+	if [ "$DRY" = 1 ]; then
+		say "would $d"
+	else
+		say "$d"
+		"$@"
+	fi
+}
+
+xq() { xbps-query ${R:+-r "$R"} "$@"; }
+installed() { xq "$1" >/dev/null 2>&1; }
+
+mode_of() { stat -c %a "$1"; }
+
+# backup_name <file>: the first free NAME.bak, NAME.bak.1, ...
+backup_name() {
+	b=$1.bak
+	i=1
+	while [ -e "$b" ] || [ -L "$b" ]; do
+		b=$1.bak.$i
+		i=$((i + 1))
+	done
+	echo "$b"
+}
+
+# stage <source> <path> <mode> [owner]: notes that path (under the system's
+# root) should hold source with that mode; commit then does it. Prints what
+# would change; nothing when path is already right.
+stage() {
+	d=$R$2
+	if [ -f "$d" ] && [ ! -L "$d" ] && cmp -s "$1" "$d"; then
+		[ "$(mode_of "$d")" != "$3" ] || return 0
+		say "  mode $3: $2"
+	elif [ -e "$d" ] || [ -L "$d" ]; then
+		b=$(backup_name "$d")
+		say "  replace: $2 (yours is kept as ${b#"$R"})"
+	else
+		say "  new: $2"
+	fi
+	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$PENDING"
+}
+
+# edit <path> <mode> <function> [argument]...: stages path as the function
+# leaves a copy of it (an empty one when path is missing).
+edit() {
+	p=$1
+	m=$2
+	f=$3
+	shift 3
+	N=$((N + 1))
+	t=$WORK/edit.$N
+	if [ -f "$R$p" ]; then
+		cp "$R$p" "$t"
+		m=$(mode_of "$R$p")
+	else
+		: >"$t"
+	fi
+	"$f" "$t" "$@"
+	stage "$t" "$p" "$m" "${EDIT_OWNER:-}"
+}
+
+# owner_ids <user>: uid:gid from the system's passwd.
+owner_ids() { awk -F: -v u="$1" '$1 == u { print $3 ":" $4 }' "$R/etc/passwd"; }
+
+# commit <what> <question> <y|n>: asks about what stage noted, then does it.
+# Says "<what>: up to date" when nothing was staged. Fails (and changes
+# nothing) when nothing was staged or the answer is no.
+commit() {
+	what=$1
+	shift
+	if [ ! -s "$PENDING" ]; then
+		say "$what: up to date"
+		return 1
+	fi
+	tab=$(printf '\t')
+	if [ "$DRY" = 1 ]; then
+		while IFS=$tab read -r c_src c_p c_m c_o; do
+			counted
+			if [ -f "$R$c_p" ]; then
+				diff -u "$R$c_p" "$c_src" | sed -e "1,2d" -e "s/^/    /" || true
+			fi
+		done <"$PENDING"
+		say "? $1 (dry run: yes)"
+		: >"$PENDING"
+		return 0
+	fi
+	if ! ask "$1" "$2"; then
+		say "  left as it is"
+		: >"$PENDING"
+		return 1
+	fi
+	while IFS=$tab read -r c_src c_p c_m c_o; do
+		counted
+		d=$R$c_p
+		if [ -f "$d" ] && [ ! -L "$d" ] && cmp -s "$c_src" "$d"; then
+			chmod "$c_m" "$d"
+			continue
+		fi
+		if [ -e "$d" ] || [ -L "$d" ]; then
+			b=$(backup_name "$d")
+			cp -P -p "$d" "$b"
+		fi
+		mkdir -p "${d%/*}"
+		rm -f "$d"
+		cp "$c_src" "$d"
+		chmod "$c_m" "$d"
+		[ -z "$c_o" ] || chown "$(owner_ids "$c_o")" "$d"
+	done <"$PENDING"
+	: >"$PENDING"
+	return 0
+}
+
+# part_files <part>: stages every file sync.list gives that part.
+part_files() {
+	exe=" $(exec_files) "
+	sed 's/#.*//' "$SETUP/sync.list" | while read -r part f; do
+		[ "$part" = "$1" ] || continue
+		case $exe in
+		*" $f "*) m=755 ;;
+		*) m=644 ;;
+		esac
+		stage "$FILES/$f" "/$f" "$m"
+	done
+}
+
+# --- Facts about the system ---------------------------------------------------
+
+SVDIR=$R/etc/runit/runsvdir/default
+enabled() { [ -e "$SVDIR/$1" ] || [ -L "$SVDIR/$1" ]; }
+
+# humans: accounts with a home and a login shell, uid 1000-59999.
+humans() {
+	awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ { print $1 }' "$R/etc/passwd"
+}
+user_field() { awk -F: -v u="$1" -v f="$2" '$1 == u { print $f }' "$R/etc/passwd"; }
+
+# in_group <user> <group>
+in_group() {
+	awk -F: -v u="$1" -v g="$2" -v gid="$(user_field "$1" 4)" '
+		$1 == g { if ($3 == gid) found = 1; n = split($4, m, ","); for (i = 1; i <= n; i++) if (m[i] == u) found = 1 }
+		END { exit !found }' "$R/etc/group"
+}
+group_exists() { grep -q "^$1:" "$R/etc/group"; }
+
+# --- The parts ---------------------------------------------------------------
+
+part_snapshot() {
+	step snapshot
+	if [ -n "$R" ]; then
+		say "a system under $R: no snapshot"
+		return 0
+	fi
+	if command -v snap >/dev/null 2>&1 && [ "$(stat -f -c %T / 2>/dev/null)" = btrfs ]; then
+		if ask "Take a snapshot first (snap new), so this can be rolled back?" y; then
+			act "take a snapshot" snap new "before void-sync" || warn "the snapshot failed"
+		fi
+	else
+		warn "no snap or no Btrfs root: no snapshot; replaced files are kept as .bak"
+	fi
+}
+
+part_repository() {
+	step repository
+	part_files repository
+	commit repository "Add the Universal repository (Noctalia comes from it)?" y || :
+}
+
+# Packages that belong to the disk, boot or kernel setup, which void-sync
+# leaves alone, and fish, which stays off the host.
+skipped_package() {
+	case $1 in
+	linux | linux[0-9]* | linux-firmware* | dracut | grub | grub-* | efibootmgr | \
+		btrfs-progs | os-prober | fish | fish-shell) return 0 ;;
+	NetworkManager) return 0 ;; # the network part is not decided yet
+	esac
+	return 1
+}
+
+part_packages() {
+	step packages
+	if [ "$DRY" = 0 ]; then
+		xbps-install ${R:+-r "$R"} -S >/dev/null 2>&1 ||
+			warn "the repository index could not be updated"
+	fi
+	missing=
+	gone=
+	for p in $(package_list); do
+		skipped_package "$p" && continue
+		installed "$p" && continue
+		if xq -R "$p" >/dev/null 2>&1; then
+			missing="$missing $p"
+		else
+			gone="$gone $p"
+		fi
+	done
+	[ -z "$gone" ] || warn "not in your repositories, skipped:$gone"
+	if [ -z "$missing" ]; then
+		say "packages: all installed"
+		return 0
+	fi
+	say "missing:$missing"
+	if ask "Install them?" y; then
+		# shellcheck disable=SC2086 # a word list
+		if ! act "install$missing" xbps-install ${R:+-r "$R"} -y $missing; then
+			warn "installing failed; run xbps-install -Su to update the system, then void-sync again"
+		fi
+	fi
+}
+
+part_system_files() {
+	step files
+	part_files session
+	part_files path
+	part_files dotfiles
+	commit "session files" "Add the login session (void-session), ~/.local/bin on PATH and void-dotfiles?" y || :
+	part_files chooser
+	commit void-term "Add the terminal chooser (void-term)?" y || :
+	part_files automount
+	commit automount "Add automount (disks and phones under /media/<you>)? It starts at the next boot." y || :
+	part_files fonts
+	commit fonts "Add the font settings (Noto first)?" y || :
+	part_files fixes
+	if [ -s "$PENDING" ]; then
+		warn "these replace files of the elogind and runit packages; an update of those packages puts the originals back"
+	fi
+	commit fixes "Add the installer's fixes for elogind and the login prompts?" n || :
+}
+
+# shells_add <file>
+shells_add() { add_shell "$1" /usr/bin/void-session; }
+
+part_services() {
+	step services
+	edit /etc/shells 644 shells_add
+	commit /etc/shells "List void-session in /etc/shells?" y || :
+	if enabled seatd && ! enabled elogind; then
+		warn "seatd is on; elogind replaces it for the desktop and automount"
+	fi
+	want=
+	for sv in $(services); do
+		case $sv in
+		NetworkManager) continue ;; # not decided yet
+		grub-btrfs | zram) continue ;;
+		esac
+		[ -d "$R/etc/sv/$sv" ] || continue
+		enabled "$sv" || want="$want $sv"
+	done
+	if [ -z "$want" ]; then
+		say "services: all on"
+		return 0
+	fi
+	if ask "Turn on these services:$want?" y; then
+		for sv in $want; do
+			act "turn on $sv" ln -s "/etc/sv/$sv" "$SVDIR/$sv"
+		done
+	fi
+	say "network: left as it is"
+}
+
+part_zram() {
+	step zram
+	for sv in "$SVDIR"/*zram*; do
+		[ -e "$sv" ] || continue
+		[ "${sv##*/}" = zram ] && continue
+		warn "another zram service is on (${sv##*/}); turn one of them off"
+	done
+	part_files zram
+	commit "zram files" "Add compressed swap in RAM (zram)?" y || :
+	if [ -d "$R/etc/sv/zram" ] && ! enabled zram; then
+		if ask "Turn on zram?" y; then
+			act "turn on zram" ln -s /etc/sv/zram "$SVDIR/zram"
+		fi
+	fi
+}
+
+wheel_rule() { sudo_wheel_rule >"$1"; }
+
+part_sudo() {
+	step sudo
+	if [ ! -e "$R/usr/bin/sudo" ]; then
+		say "sudo is not installed: nothing to do"
+		return 0
+	fi
+	if cat "$R/etc/sudoers" "$R"/etc/sudoers.d/* 2>/dev/null | grep -Eq '^[[:space:]]*%wheel[[:space:]]'; then
+		say "the wheel group already has a sudo rule"
+		return 0
+	fi
+	edit /etc/sudoers.d/wheel 440 wheel_rule
+	commit "sudo rule" "Let the wheel group use sudo?" y || :
+}
+
+part_boxes() {
+	step boxes
+	src=$SETUP/boxes
+	if [ ! -f "$src/install.sh" ]; then
+		warn "no system/boxes/ here: boxes skipped"
+		return 0
+	fi
+	dest=$WORK/boxes
+	sh "$src/install.sh" --prefix /usr/local --destdir "$dest" >/dev/null
+	(cd "$dest" && find . -type f | sort) | while read -r f; do
+		f=${f#.}
+		stage "$dest$f" "$f" "$(mode_of "$dest$f")"
+	done
+	if ! commit boxes "Install boxes (/usr/local/bin/boxes and its templates)?" y &&
+		[ ! -x "$R/usr/local/bin/boxes" ]; then
+		say "boxes left out"
+		return 0
+	fi
+	[ -d "$R/etc/boxes/templates" ] || act "make /etc/boxes/templates" mkdir -p "$R/etc/boxes/templates"
+
+	# Which image.
+	conf=$R/etc/boxes/boxes.conf
+	img=
+	if [ -f "$conf" ]; then
+		say "keeping your /etc/boxes/boxes.conf"
+		img=$(sed -n 's/^[[:space:]]*image[[:space:]]*=[[:space:]]*//p' "$conf" | tail -n 1)
+		[ -n "$img" ] || img=$BOXES_DEFAULT_IMAGE
+	else
+		while :; do
+			ask_text "Image for boxes: default (G John's), own or none?" default
+			case $answer in
+			default | own | none) break ;;
+			esac
+		done
+		mode=$answer
+		case $mode in
+		default) img=$BOXES_DEFAULT_IMAGE ;;
+		own)
+			ask_text "Your image (like ghcr.io/you/image:tag)?" ''
+			img=$answer
+			(check_image "$img") || {
+				warn "not an image name; using none"
+				mode=none
+				img=
+			}
+			;;
+		esac
+		N=$((N + 1))
+		boxes_conf "$mode" "$img" >"$WORK/conf.$N"
+		stage "$WORK/conf.$N" /etc/boxes/boxes.conf 644
+		commit boxes.conf "Write /etc/boxes/boxes.conf?" y || :
+	fi
+	[ "$img" != none ] || img=
+
+	# The image store every account reads.
+	edit /etc/containers/storage.conf 644 storage_conf_store "$BOXES_STORE"
+	commit storage.conf "Make every account's Podman read the shared image store ($BOXES_STORE)?" y || :
+
+	if [ -n "$img" ] && command -v podman >/dev/null 2>&1; then
+		if podman --root "$R$BOXES_STORE" image exists "$img" 2>/dev/null; then
+			say "image already there: $img"
+		elif ask "Download $img now? (Otherwise boxes downloads it the first time it is used.)" y; then
+			[ "$DRY" = 1 ] || mkdir -p "$R$BOXES_STORE"
+			if act "download $img" podman --root "$R$BOXES_STORE" pull "$img"; then
+				[ "$DRY" = 1 ] || {
+					chmod a+rx "$R$BOXES_STORE"
+					find "$R$BOXES_STORE" -maxdepth 3 -type d -exec chmod a+rx {} +
+				}
+			else
+				warn "the download failed; boxes downloads it the first time it is used"
+			fi
+		fi
+	fi
+}
+
+# add_subid <file> <user>: gives user a range of 65536 ids after the others.
+add_subid() {
+	grep -q "^$2:" "$1" && return 0
+	start=$(awk -F: 'BEGIN { m = 100000 } { e = $2 + $3; if (e > m) m = e } END { print m }' "$1")
+	echo "$2:$start:65536" >>"$1"
+}
+
+# mango_desktop <config>: the installer's Mango changes, except the keyboard.
+mango_desktop() {
+	mango_launcher "$1"
+	mango_terminal "$1"
+	mango_autostart "$1"
+}
+
+part_desktop() {
+	step desktop
+	if [ -f "$R/etc/mango/config.conf" ]; then
+		edit /etc/mango/config.conf 644 mango_desktop
+		commit "Mango config" "Set Mango's launcher, terminal chooser, Noctalia and boxes start (system config)?" y || :
+	else
+		say "Mango's system config is missing: nothing to do"
+	fi
+}
+
+part_user() {
+	u=$1
+	step "user $u"
+	home=$(user_field "$u" 6)
+
+	# Groups, never wheel.
+	add=
+	IFS=,
+	for g in $(groups_for standard devices,audio,virtualization); do
+		group_exists "$g" || continue
+		in_group "$u" "$g" || add="$add${add:+,}$g"
+	done
+	unset IFS
+	if [ -n "$add" ] && ask "Add $u to the groups $add?" y; then
+		act "add $u to $add" usermod ${R:+-R "$R"} -aG "$add" "$u"
+	fi
+
+	# Room for rootless containers.
+	edit /etc/subuid 644 add_subid "$u"
+	edit /etc/subgid 644 add_subid "$u"
+	commit "id ranges" "Give $u a range of ids for rootless containers (boxes)?" y || :
+
+	# The login shell.
+	sh_now=$(user_field "$u" 7)
+	if [ "$sh_now" != /usr/bin/void-session ]; then
+		for dm in sddm lightdm gdm greetd ly emptty lxdm slim xdm; do
+			enabled "$dm" && warn "$dm is on; void-session starts Mango from tty1, so turn $dm off to use it"
+		done
+		if ask "Make void-session $u's login shell (now $sh_now)? It starts Mango on tty1 and a plain shell elsewhere." y; then
+			act "set $u's login shell" usermod ${R:+-R "$R"} -s /usr/bin/void-session "$u"
+		fi
+	fi
+
+	# The user's own Mango config.
+	if [ -f "$R$home/.config/mango/config.conf" ]; then
+		EDIT_OWNER=$u
+		edit "$home/.config/mango/config.conf" 644 mango_desktop
+		EDIT_OWNER=
+		commit "$u's Mango config" "Make the same Mango changes in $u's own config?" n || :
+	fi
+
+	# Dotfiles.
+	if [ -d "$R$home/.config/dotfiles.git" ]; then
+		say "$u's dotfiles are already set up"
+	elif [ -n "$R" ]; then
+		say "a system under $R: dotfiles skipped"
+	elif [ "$YES" = 1 ] && [ "$DRY" = 0 ]; then
+		say "dotfiles: skipped with --yes"
+	else
+		say "Dotfiles go into $u's home; any file there that the repository also has is renamed to NAME.bak first."
+		ask_text "Dotfiles repository for $u (empty to skip; G John's are https://github.com/itsgjohn/dotfiles)?" ''
+		if [ -n "$answer" ]; then
+			if (check_url "$answer") >/dev/null 2>&1; then
+				act "check out $answer into $u's home" su -l -s /bin/sh -c "void-dotfiles '$answer'" "$u" ||
+					warn "the dotfiles could not be checked out"
+			else
+				warn "not a repository address: $answer"
+			fi
+		fi
+	fi
+}
+
+part_old_tools() {
+	step tools
+	found=
+	for p in fish tmux helix yazi ripgrep fd zoxide fzf bat eza; do
+		installed "$p" && found="$found $p"
+	done
+	[ -n "$found" ] || return 0
+	say "these now run inside boxes, but are also installed on the host:$found"
+	if ask "Remove them from the host?" n; then
+		# shellcheck disable=SC2086 # a word list
+		act "remove$found" xbps-remove ${R:+-r "$R"} -y $found || warn "removing failed; nothing was removed"
+	fi
+}
+
+# --- Main ----------------------------------------------------------------------
+
+main() {
+	if [ "$DRY" = 0 ] && [ "$YES" = 0 ]; then
+		exec 3<"${VOID_SYNC_TTY:-/dev/tty}" || die "no terminal to ask on; use --yes or --dry-run"
+	fi
+	grep -qs '^ID="\{0,1\}void' "$R/etc/os-release" || die "this is not Void Linux"
+	[ -d "$R/etc/runit" ] || die "void-sync needs runit"
+	if [ "$DRY" = 0 ] && [ -z "$R" ] && [ "$(id -u)" != 0 ]; then
+		die "run it as root (sudo sh void-sync), or with --dry-run"
+	fi
+
+	# Accounts.
+	if [ -z "$USERS" ]; then
+		if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+			USERS=$SUDO_USER
+		else
+			for u in $(humans); do
+				ask "Set up the account $u?" y && USERS="$USERS $u"
+			done
+		fi
+	fi
+	for u in $USERS; do
+		[ -n "$(user_field "$u" 1)" ] || die "no such account: $u"
+	done
+
+	[ "$DRY" = 0 ] || say "dry run: nothing is changed"
+	part_snapshot
+	part_repository
+	part_packages
+	part_system_files
+	part_services
+	part_zram
+	part_sudo
+	part_boxes
+	part_desktop
+	for u in $USERS; do
+		part_user "$u"
+	done
+	part_old_tools
+	STAGE=sync
+	if [ "$DRY" = 1 ]; then
+		say "done: $CHANGES changes would be made"
+	else
+		say "done: $CHANGES changes"
+	fi
+}
+
+if [ "$DRY" = 1 ]; then
+	main
+else
+	log=$R/var/log/void-sync.log
+	mkdir -p "${log%/*}"
+	status=$WORK/status
+	echo 1 >"$status"
+	{
+		echo "--- void-sync $(date)"
+		main
+		echo 0 >"$status"
+	} 2>&1 | tee -a "$log"
+	exit "$(cat "$status")"
+fi

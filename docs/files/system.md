@@ -46,6 +46,16 @@ installed system. It is the easiest part of the project to change.
 - **Easy change:** The default images in `boxes.conf`; new templates in
   `templates/`.
 
+### `system/sync.list`
+- **What:** A plain list: a part name and a path under `files/` on each line.
+- **Does:** Says which part of `void-sync` brings each file of `files/` onto
+  an existing system. `skip` marks files only a new install needs
+  (`firmware-prune`, `boxes-load`...).
+- **Learn:** Nothing special.
+- **Related:** `void-sync`, `installer/dev/test-backend.sh` (checks every
+  file is listed once).
+- **Easy change:** Add a line whenever you add a file under `files/`.
+
 ### `system/files/`
 Every file in here is copied onto the new system at the same path. For
 example, `system/files/etc/sysctl.d/10-zram.conf` becomes

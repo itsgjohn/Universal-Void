@@ -30,6 +30,7 @@ GitHub builds a new ISO by itself every time you push a change.
 | See what is unfinished or untested | [06-known-issues.md](06-known-issues.md) |
 | Look up a word (runit, subvolume, TUI…) | [07-words.md](07-words.md) |
 | Use the installed system (snapshots, updates) | [08-using-the-system.md](08-using-the-system.md) |
+| Bring a Void system I already have up to date, without reinstalling | [09-update-an-existing-void.md](09-update-an-existing-void.md) |
 
 ## Suggested reading order, first time
 

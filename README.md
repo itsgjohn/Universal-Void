@@ -12,6 +12,17 @@ installs **without internet**: every package is on the stick.
 GitHub builds it on every push to `main`. Open the **Actions** tab → the
 newest green **Build ISO** run → **Artifacts** → `void-installer-iso`.
 
+## Already running Void?
+
+`void-sync` brings an existing Void system (runit) up to what the installer
+sets up, without reinstalling and without touching disks, Btrfs or the
+bootloader. From a checkout of this repository:
+
+    sh void-sync --dry-run    # shows what it would change
+    sudo sh void-sync         # asks before each part
+
+See [docs/09-update-an-existing-void.md](docs/09-update-an-existing-void.md).
+
 ## Documentation
 
 Start at [docs/README.md](docs/README.md).
@@ -22,6 +33,7 @@ Start at [docs/README.md](docs/README.md).
 | --- | --- |
 | `installer/` | The installer program (Zig), the install scripts (`backend/`), the ISO build (`iso/`) |
 | `system/` | What the installed system is made of: package list, `snap`, system files |
+| `void-sync` | Brings an existing Void system up to what the installer sets up |
 | `docs/` | How everything works and how to change it |
 | `.github/workflows/` | The automatic ISO build |
 

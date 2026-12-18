@@ -726,5 +726,16 @@ pf="$root/../system/files/etc/profile.d/void-user-bin.sh"
 out=$(HOME=/home/u PATH=/usr/bin:/bin "$SH" -uc '. "$1"; . "$1"; echo "$PATH"' sh "$pf" 2>&1)
 if [ "$out" = /usr/bin:/bin:/home/u/.local/bin ]; then ok; else bad "profile.d PATH: $out"; fi
 
+# ── system/sync.list names every file under system/files once, and only those ──
+
+sys=$root/../system
+listed=$(sed 's/#.*//' "$sys/sync.list" | awk 'NF { print $2 }' | sort)
+present=$(cd "$sys/files" && find . -type f | sed 's|^\./||' | sort)
+if [ "$listed" = "$present" ] && [ -z "$(printf '%s\n' "$listed" | uniq -d)" ]; then ok; else
+	bad "sync.list does not match system/files: $(printf '%s\n' "$listed" | diff - "$(printf '%s\n' "$present" >"$tmp/present"; echo "$tmp/present")" | grep '^[<>]' | tr '\n' ' ')"
+fi
+bad_parts=$(sed 's/#.*//' "$sys/sync.list" | awk 'NF && $1 !~ /^(session|path|dotfiles|chooser|automount|zram|repository|fonts|fixes|skip)$/ { print $1 }')
+if [ -z "$bad_parts" ]; then ok; else bad "sync.list: unknown parts: $bad_parts"; fi
+
 echo "$SH: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

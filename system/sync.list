@@ -1,0 +1,24 @@
+# Which part of void-sync brings each file of files/ onto an existing system.
+# Every file under files/ is listed here once (installer/dev/test-backend.sh
+# checks). "skip": the installer needs it, an existing system does not.
+#
+# part        file (under files/)
+session      usr/bin/void-session
+path         etc/profile.d/void-user-bin.sh
+dotfiles     usr/bin/void-dotfiles
+chooser      usr/bin/void-term
+automount    usr/bin/void-automount
+automount    etc/polkit-1/rules.d/50-void-automount.rules
+automount    etc/runit/core-services/90-media.sh
+zram         etc/sv/zram/run
+zram         etc/sv/zram/finish
+zram         usr/lib/void/zram.sh
+zram         etc/sysctl.d/10-zram.conf
+repository   etc/xbps.d/10-universalrepository.conf
+fonts        etc/fonts/local.conf
+fixes        usr/libexec/elogind/elogind.wrapper
+fixes        etc/sv/agetty-generic/run
+skip         usr/bin/firmware-prune
+skip         usr/lib/void/firmware.sh
+skip         usr/libexec/boxes/load-image
+skip         etc/sv/boxes-load/run

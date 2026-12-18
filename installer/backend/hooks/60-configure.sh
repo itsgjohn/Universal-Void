@@ -55,12 +55,10 @@ say "locales: $(grep -v '^#' "$T/etc/default/libc-locales" | awk '{ print $1 }' 
 # --- System files and snap -------------------------------------------------
 run cp -R "$setup/files/." "$T/"
 install -m 0755 "$setup/bin/snap" "$T/usr/bin/snap"
-for f in usr/bin/void-session usr/bin/void-automount usr/bin/void-term usr/bin/void-dotfiles usr/bin/firmware-prune \
-	usr/libexec/elogind/elogind.wrapper usr/libexec/boxes/load-image \
-	etc/sv/zram/run etc/sv/zram/finish etc/sv/agetty-generic/run etc/sv/boxes-load/run; do
+for f in $(exec_files); do
 	[ ! -f "$T/$f" ] || chmod 0755 "$T/$f"
 done
-grep -qxF /usr/bin/void-session "$T/etc/shells" || echo /usr/bin/void-session >>"$T/etc/shells"
+add_shell "$T/etc/shells" /usr/bin/void-session
 
 # --- Firmware: drop what this machine's absent PCI devices would need ----------
 # The target's own firmware-prune, reading this machine's /sys. Never fatal:
@@ -76,11 +74,7 @@ if [ -f "$mango" ]; then
 	mango_keyboard "$mango"
 	mango_launcher "$mango"
 	mango_terminal "$mango"
-	grep -qE '^[[:space:]]*exec_once[[:space:]]*=[[:space:]]*noctalia([[:space:]]|$)' "$mango" ||
-		printf '\nexec_once=noctalia\n' >>"$mango"
-	# boxes start: boxes pick up this session's Wayland and sound sockets.
-	grep -q 'exec_once=boxes start' "$mango" ||
-		printf '%s\n' 'exec_once=boxes start' >>"$mango"
+	mango_autostart "$mango"
 	say "Mango: layouts ${VOID_XKB_LAYOUT:-us}, Noctalia and boxes at start, terminal key opens void-term"
 else
 	warn "Mango is not installed: no desktop keyboard layout written"
@@ -95,12 +89,12 @@ sed 's/^/[configure] fstab: /' "$T/etc/fstab"
 
 # --- sudo for the wheel group ----------------------------------------------
 mkdir -p "$T/etc/sudoers.d"
-echo '%wheel ALL=(ALL:ALL) ALL' >"$T/etc/sudoers.d/wheel"
+sudo_wheel_rule >"$T/etc/sudoers.d/wheel"
 chmod 0440 "$T/etc/sudoers.d/wheel"
 
 # --- Services --------------------------------------------------------------
 mkdir -p "$T/etc/runit/runsvdir/default"
-for sv in udevd dbus elogind polkitd NetworkManager usbmuxd zram grub-btrfs; do
+for sv in $(services); do
 	if [ -d "$T/etc/sv/$sv" ]; then
 		ln -sfn "/etc/sv/$sv" "$T/etc/runit/runsvdir/default/$sv"
 		say "service enabled: $sv"

@@ -78,10 +78,12 @@ jobs:
         run: |
           sh dev/test-backend.sh
           SH=dash sh dev/test-backend.sh
+          sh dev/test-sync.sh
+          SH=dash sh dev/test-sync.sh
 
       - name: Check shell scripts
         run: |
-          for f in $(grep -rlE '^#!/bin/sh' installer/backend installer/iso installer/dev system); do
+          for f in $(grep -rlE '^#!/bin/sh' void-sync installer/backend installer/iso installer/dev system); do
             shellcheck -s sh "$f"
             dash -n "$f"
           done

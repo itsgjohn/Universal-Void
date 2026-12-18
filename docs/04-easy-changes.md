@@ -79,8 +79,10 @@ another repository, add another file next to it containing
 
 Put it under `system/files/` at the same path it should have on the system.
 For example, `system/files/etc/foo.conf` becomes `/etc/foo.conf`. It is
-copied automatically. If it must be executable, add its path to the
-`chmod 0755` list in `installer/backend/hooks/60-configure.sh` (near line 66).
+copied automatically. If it must be executable, add its path to
+`exec_files` in `installer/backend/lib.sh`. Then add a line for it to
+`system/sync.list`, which says which part of `void-sync` brings it onto an
+existing system (or `skip`); the backend tests fail until you do.
 
 ---
 

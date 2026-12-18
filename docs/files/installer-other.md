@@ -27,13 +27,26 @@
 
 ### `installer/dev/test-backend.sh`
 - **What:** POSIX shell script.
-- **Does:** 83 checks of the functions in `backend/lib.sh`, plus checks that
-  preflight refuses bad input. Uses scratch files only and never touches a
-  disk. Run it with `sh` and with `SH=dash`.
+- **Does:** About 100 checks of the functions in `backend/lib.sh`, plus
+  checks that preflight refuses bad input and that `system/sync.list` names
+  every file under `system/files/` once. Uses scratch files only and never
+  touches a disk. Run it with `sh` and with `SH=dash`.
 - **Learn:** POSIX sh.
 - **Related:** `backend/lib.sh`, `backend/hooks/10-preflight.sh`.
 - **Easy change:** Add a check when you add a function to `lib.sh`. Copy an
   existing `is …` or `run …` line.
+
+### `installer/dev/test-sync.sh`
+- **What:** POSIX shell script.
+- **Does:** Runs `void-sync --root` on a fake Void system in a scratch
+  folder, with stand-ins for `xbps-*`, `usermod` and `podman`. Checks that a
+  dry run and an "all no" run change nothing, that `--yes` brings the system
+  up to date (keeping replaced files as `.bak`, never installing fish or the
+  kernel), and that a second run finds 0 changes. Run it with `sh` and with
+  `SH=dash`.
+- **Learn:** POSIX sh.
+- **Related:** `void-sync`, `system/sync.list`.
+- **Easy change:** Add a `check` line when you add a part to `void-sync`.
 
 ### `installer/dev/fake-backend`
 - **What:** POSIX shell script.
