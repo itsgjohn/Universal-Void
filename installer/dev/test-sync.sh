@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2016 # the sh -c checks expand $1 in the child shell
 # Tests void-sync on a fake Void system in a scratch folder (--root), with
 # stand-ins for xbps, usermod and podman on PATH. Checks that a dry run
 # changes nothing, that answering no changes nothing, that --yes brings the
