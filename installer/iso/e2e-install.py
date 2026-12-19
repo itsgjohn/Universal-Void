@@ -43,6 +43,17 @@ def say(msg):
 
 def fail(msg):
     say(f"FAILED: {msg} (the whole console is in {LOG})")
+    # The end of the console, in the job's own output too (escapes shown).
+    try:
+        with open(LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 6000))
+            tail = f.read().decode(errors="replace")
+        print("---- the end of the console ----")
+        print(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", lambda m: f"<{ord(m.group()):02x}>", tail))
+        print("--------------------------------")
+    except OSError:
+        pass
     sys.exit(1)
 
 
@@ -139,7 +150,11 @@ def install(tmp, iso, disk, vars_fd):
             fail("the VM stopped during the live boot")
     say("the installer started on the serial console and closed on ctrl+c")
     vm.expect(r"# ", 30, "the live system's shell")
-    vm.sh("stty cols 200 rows 50; export PS1='# '")
+    # A ctrl+c typed after the installer closed may still be on its way; give
+    # the shell a moment, then start from a clean line with a sane terminal.
+    time.sleep(3)
+    vm.p.sendline("")
+    vm.sh("stty sane; stty cols 200 rows 50; export PS1='# '")
     vm.check("the boot medium is bound", f"mountpoint {LIVE} && ls {LIVE}/apks/x86_64/APKINDEX.tar.gz")
     choices = {
         "VOID_DISK": "/dev/vda", "VOID_STRATEGY": "whole", "VOID_ESP_MIB": "512",
