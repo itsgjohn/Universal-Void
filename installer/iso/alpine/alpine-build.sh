@@ -41,11 +41,14 @@ bhome=/home/build
 # A signing key for the ISO's repository and its kernel modules. Its public
 # half goes into the ISO's initramfs, so the live system trusts the
 # repository, and from there into every installed system. abuild-keygen
-# writes ~/.abuild/abuild.conf, which mkimage reads for PACKAGER_PRIVKEY.
+# writes PACKAGER_PRIVKEY to its config (~/.config/abuild/abuild.conf, or
+# ~/.abuild in older abuild), which mkimage reads.
 say "making a signing key"
 su -s /bin/sh build -c "PACKAGER='Universal ISO <iso@localhost>' abuild-keygen -a -n" ||
 	die "abuild-keygen failed"
-cp "$bhome"/.abuild/*.rsa.pub /etc/apk/keys/ || die "no public key made"
+pub=$(find "$bhome/.config/abuild" "$bhome/.abuild" -name '*.rsa.pub' 2>/dev/null | head -n 1)
+[ -n "$pub" ] || die "no public key made"
+cp "$pub" /etc/apk/keys/
 
 say "getting Alpine's image scripts (aports $release-stable)"
 aports=$build/aports
