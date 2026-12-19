@@ -67,6 +67,11 @@ echo "$g" | grep -q "linux /@snapshots/10/snapshot/boot/vmlinuz-lts root=UUID=$u
 echo "$g" | grep -q "initrd /@snapshots/10/snapshot/boot/intel-ucode.img /@snapshots/10/snapshot/boot/initramfs-lts" && ok "grub: initrd with microcode" || bad "grub initrd"
 [ "$(echo "$g" | grep -c menuentry)" = 7 ] && ok "grub: one entry per kept snapshot" || bad "grub entries: $(echo "$g" | grep -c menuentry)"
 echo "$g" | head -3 | grep -q 'Snapshot 10' && ok "grub: newest first" || bad "grub order"
+if command -v grub-script-check >/dev/null 2>&1; then
+    printf '%s\n' "$g" >"$root/grub-test.cfg"
+    grub-script-check "$root/grub-test.cfg" && ok "grub: the menu passes grub-script-check" || { bad "grub-script-check"; echo "$g"; }
+fi
+echo "$g" | grep -q '}.*menuentry' && bad "grub: two entries on one line" || ok "grub: each entry on its own lines"
 # rollback to 5 (live): current becomes snapshot 11, @ = 5 (v5), fstab restored
 echo v-now >"$root/etc/version"
 SNAP_NOW=$((t0 + 6*day)) sh "$S" rollback 5 >/dev/null && ok "rollback 5" || bad "rollback 5"

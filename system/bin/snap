@@ -280,7 +280,10 @@ cmd_grub() {
     fi
     entries=
     for n in $(kept | sort -rn); do
-        entries=$entries$(grub_entry "$n" "$u" "$line")
+        e=$(grub_entry "$n" "$u" "$line")
+        # $(...) drops the last newline: put it back between entries.
+        [ -z "$e" ] || entries=$entries$e'
+'
     done
     [ -n "$entries" ] || return 0
     echo "submenu 'Snapshots (read-only)' --class snapshot {"
