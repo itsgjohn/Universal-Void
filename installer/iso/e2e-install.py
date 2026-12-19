@@ -204,6 +204,12 @@ def check_installed(tmp, disk, vars_fd):
     say(f"boxes images {USER} sees: {images.split() if rc == 0 else 'podman failed: ' + images}")
     if rc != 0:
         fail("podman images failed for the administrator")
+    if images.split():
+        # A container from the shared store, as an account, writes its /etc.
+        img = images.split()[0]
+        vm.check(f"{USER} runs a container from the shared store",
+                 f"su -l {USER} -c 'podman run --rm --network none {img} sh -c \"touch /etc/e2e && echo ran\"'",
+                 600, want=r"^ran$")
     vm.check("a network connection (NetworkManager, DHCP)",
              "for i in $(seq 60); do ip -4 route | grep -q default && break; sleep 1; done; ip -4 route | grep default")
     vm.check("apk adds a package from Alpine's repositories", "apk add --no-progress tree", 600)

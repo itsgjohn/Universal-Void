@@ -333,6 +333,7 @@ BOXES_DEFAULT_IMAGE=ghcr.io/itsgjohn/podman-image:test
 
 # The image store every account's Podman reads, read-only, besides its own.
 BOXES_STORE=/usr/lib/containers/storage
+FUSE_OVERLAYFS=/usr/bin/fuse-overlayfs
 
 # check_image <name>: fails unless name is a plain image name (it is written
 # into /etc/boxes/boxes.conf). Mirrors invalid in src/screens/boxes.zig.
@@ -363,16 +364,24 @@ boxes_conf() {
 }
 
 # storage_conf_store <file> <store>: makes containers-storage.conf(5) FILE
-# list STORE as its only additional image store, keeping the rest. A missing
-# file is created with the overlay driver.
+# list STORE as its only additional image store, and mount images with
+# fuse-overlayfs, keeping the rest. A missing file is created with the
+# overlay driver.
+#
+# Why fuse-overlayfs: root owns the files in the shared store, and root is not
+# mapped in a rootless user's namespace. The kernel's overlayfs then refuses
+# to copy such a folder up (Podman fails with "creating /etc/mtab symlink:
+# permission denied"); fuse-overlayfs copies it up as the user.
 storage_conf_store() {
 	if [ ! -s "$1" ]; then
 		printf '%s\n' '[storage]' 'driver = "overlay"' '' '[storage.options]' \
-			"additionalimagestores = [\"$2\"]" >"$1"
+			"additionalimagestores = [\"$2\"]" '' '[storage.options.overlay]' \
+			"mount_program = \"$FUSE_OVERLAYFS\"" >"$1"
 		return 0
 	fi
-	awk -v s="$2" '
+	awk -v s="$2" -v m="$FUSE_OVERLAYFS" '
 		function line() { return "additionalimagestores = [\"" s "\"]" }
+		function mline() { return "mount_program = \"" m "\"" }
 		# A multi-line list: drop its remaining lines.
 		skip { if ($0 ~ /\]/) skip = 0; next }
 		/^[[:space:]]*additionalimagestores[[:space:]]*=/ {
@@ -381,8 +390,17 @@ storage_conf_store() {
 			if ($0 !~ /\]/) skip = 1
 			next
 		}
+		/^[[:space:]]*mount_program[[:space:]]*=/ {
+			if (!mdone) print mline()
+			mdone = 1
+			next
+		}
 		{ print }
 		/^[[:space:]]*\[storage\.options\][[:space:]]*$/ && !done { print line(); done = 1 }
-		END { if (!done) { print ""; print "[storage.options]"; print line() } }
+		/^[[:space:]]*\[storage\.options\.overlay\][[:space:]]*$/ && !mdone { print mline(); mdone = 1 }
+		END {
+			if (!done) { print ""; print "[storage.options]"; print line() }
+			if (!mdone) { print ""; print "[storage.options.overlay]"; print mline() }
+		}
 	' "$1" >"$1.new" && cat "$1.new" >"$1" && rm -f "$1.new"
 }

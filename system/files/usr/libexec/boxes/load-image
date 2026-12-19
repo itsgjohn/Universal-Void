@@ -42,8 +42,12 @@ while read -r ref name; do
 	echo "load-image: $name"
 done <"$dir/refs"
 
-# Every account reads this store (read-only); its own files stay as packed.
+# Every account reads this store (read-only): its folders, the images' and
+# layers' records (Podman writes some 0600) and each layer's link files. The
+# files inside the layers stay as packed.
 chmod a+rx "$store"
 find "$store" -maxdepth 3 -type d -exec chmod a+rx {} +
-find "$store" -maxdepth 2 -type f \( -name '*.json' -o -name '*.lock' \) -exec chmod a+r {} +
+find "$store" -maxdepth 1 -type f -exec chmod a+r {} +
+find "$store/overlay-images" "$store/overlay-layers" -type f -exec chmod a+r {} +
+find "$store/overlay" -mindepth 2 -maxdepth 2 -type f \( -name link -o -name lower \) -exec chmod a+r {} +
 echo "load-image: done, in $store"

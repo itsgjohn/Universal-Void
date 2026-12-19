@@ -427,22 +427,28 @@ refused "boxes_conf: an unknown choice is refused" 'bad boxes choice'
 
 store=/usr/lib/containers/storage
 sc=$tmp/storage.conf
+mp='mount_program = "/usr/bin/fuse-overlayfs"'
 rm -f "$sc"
 run storage_conf_store -- "$sc" "$store"
 same "storage.conf: a missing file is created" "$sc" '[storage]' 'driver = "overlay"' '' '[storage.options]' \
-	"additionalimagestores = [\"$store\"]"
+	"additionalimagestores = [\"$store\"]" '' '[storage.options.overlay]' "$mp"
 printf '%s\n' '[storage]' 'driver = "overlay"' '[storage.options]' '# additionalimagestores = [' '# ]' 'pull_options = {}' >"$sc"
 run storage_conf_store -- "$sc" "$store"
 same "storage.conf: added under [storage.options], comments kept" "$sc" '[storage]' 'driver = "overlay"' \
-	'[storage.options]' "additionalimagestores = [\"$store\"]" '# additionalimagestores = [' '# ]' 'pull_options = {}'
+	'[storage.options]' "additionalimagestores = [\"$store\"]" '# additionalimagestores = [' '# ]' 'pull_options = {}' \
+	'' '[storage.options.overlay]' "$mp"
 printf '%s\n' '[storage]' '[storage.options]' 'additionalimagestores = [' '  "/old",' ']' 'size = ""' >"$sc"
 run storage_conf_store -- "$sc" "$store"
 same "storage.conf: an old multi-line list is replaced" "$sc" '[storage]' '[storage.options]' \
-	"additionalimagestores = [\"$store\"]" 'size = ""'
+	"additionalimagestores = [\"$store\"]" 'size = ""' '' '[storage.options.overlay]' "$mp"
 printf '%s\n' '[storage]' 'driver = "btrfs"' >"$sc"
 run storage_conf_store -- "$sc" "$store"
 same "storage.conf: a missing section is added" "$sc" '[storage]' 'driver = "btrfs"' '' '[storage.options]' \
-	"additionalimagestores = [\"$store\"]"
+	"additionalimagestores = [\"$store\"]" '' '[storage.options.overlay]' "$mp"
+printf '%s\n' '[storage]' '[storage.options]' '[storage.options.overlay]' '#mount_program = "/x"' 'mount_program = "/old"' >"$sc"
+run storage_conf_store -- "$sc" "$store"
+same "storage.conf: fuse-overlayfs set in an existing overlay section, once" "$sc" '[storage]' '[storage.options]' \
+	"additionalimagestores = [\"$store\"]" '[storage.options.overlay]' "$mp" '#mount_program = "/x"'
 
 # ── the fake backend names the real stages ──
 
