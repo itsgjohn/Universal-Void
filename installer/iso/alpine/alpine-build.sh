@@ -77,7 +77,7 @@ say "locales: $(wc -l <"$locales")"
 # system's. mkimage adds every dependency.
 UNIVERSAL_WORLD=$(words "$here/live-packages.txt" | tr '\n' ' ')
 UNIVERSAL_APKS="$UNIVERSAL_WORLD $(words "$setup/packages.txt" | sed 's/@testing$//' | tr '\n' ' ')"
-UNIVERSAL_PAYLOAD=$(CDPATH='' cd -- "$payload" && pwd)
+UNIVERSAL_PAYLOAD=$(CDPATH='' cd -- "$payload/universal" && pwd)
 UNIVERSAL_LIVE=$(CDPATH='' cd -- "$here/live" && pwd)
 UNIVERSAL_LOCALES=$(CDPATH='' cd -- "$build" && pwd)/SUPPORTED
 export UNIVERSAL_WORLD UNIVERSAL_APKS UNIVERSAL_PAYLOAD UNIVERSAL_LIVE UNIVERSAL_LOCALES
@@ -98,6 +98,8 @@ su -s /bin/sh build -c '
 	set -- --tag "$MK_TAG" --arch x86_64 --profile universal \
 		--workdir "$MK_WORK" --outdir "$MK_OUT"
 	for r in $MK_REPOS; do set -- "$@" --repository "$r"; done
+	# mkimage reads the apkovl script of the profile from the current folder.
+	cd "$HOME/.mkimage"
 	sh "$MK_SCRIPT" "$@"
 ' || die "mkimage failed"
 

@@ -38,5 +38,6 @@ section_universal() {
 
 build_universal() {
 	mkdir -p "$DESTDIR/universal"
-	cp -a "$UNIVERSAL_PAYLOAD/." "$DESTDIR/universal/"
+	# Not cp -a: mkimage runs as a user, who cannot keep the owners.
+	cp -R "$UNIVERSAL_PAYLOAD/." "$DESTDIR/universal/"
 }

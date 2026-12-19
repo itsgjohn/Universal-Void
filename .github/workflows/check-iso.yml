@@ -6,7 +6,10 @@ name: Check ISO
 #            (installer/iso/smoke-iso.py). Nothing is installed.
 #   install  a full offline install in a UEFI VM, then boots the installed
 #            disk, a snapshot and a rollback (installer/iso/e2e-install.py).
+# Build ISO calls it right after the build (workflow_call), with the ISO from
+# that same run.
 on:
+  workflow_call:
   workflow_run:
     workflows: [Build ISO]
     types: [completed]
@@ -55,14 +58,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          CALLED: ${{ github.workflow == 'Build ISO' }}
         run: |
-          if [ -z "$RUN_ID" ]; then
+          if [ "$CALLED" = true ]; then
+            RUN_ID=$GITHUB_RUN_ID
+          elif [ -z "$RUN_ID" ]; then
             RUN_ID=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build-iso.yml --branch "$BRANCH" \
               --status success -L 1 --json databaseId --jq '.[0].databaseId')
           fi
           [ -n "$RUN_ID" ] || { echo "no successful Build ISO run on $BRANCH" >&2; exit 1; }
           echo "ISO from Build ISO run $RUN_ID"
           if ! gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n universal-installer-iso -D build; then
+            [ "$CALLED" != true ] || { echo "the ISO from this run is missing" >&2; exit 1; }
             echo "::notice::Build ISO run $RUN_ID made no ISO, nothing to check"
             echo "skip=yes" >>"$GITHUB_OUTPUT"
             exit 0

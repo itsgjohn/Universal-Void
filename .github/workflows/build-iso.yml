@@ -20,6 +20,7 @@ on:
 permissions:
   contents: read
   packages: read
+  actions: read
 
 jobs:
   build:
@@ -104,3 +105,9 @@ jobs:
           path: build/universal-installer.iso
           compression-level: 0
           retention-days: 30
+
+  # Boots the ISO just built: the smoke check and a full install with a
+  # snapshot boot and a rollback (check-iso.yml).
+  check:
+    needs: build
+    uses: ./.github/workflows/check-iso.yml
