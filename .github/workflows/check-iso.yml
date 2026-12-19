@@ -1,8 +1,11 @@
 name: Check ISO
 
-# Boots the newest ISO that Build ISO made on this branch and checks it:
-# boxes and its image are on it, and the installer reaches the Boxes step
-# (installer/iso/smoke-iso.py). Nothing is installed.
+# Takes the newest ISO that Build ISO made on this branch and checks it:
+#   smoke    the ISO carries the repository, the installer, boxes and its
+#            images, and the installer reaches the Boxes step
+#            (installer/iso/smoke-iso.py). Nothing is installed.
+#   install  a full offline install in a UEFI VM, then boots the installed
+#            disk, a snapshot and a rollback (installer/iso/e2e-install.py).
 on:
   workflow_run:
     workflows: [Build ISO]
@@ -12,6 +15,7 @@ on:
     branches: [main, claude/access-check]
     paths:
       - "installer/iso/smoke-iso.py"
+      - "installer/iso/e2e-install.py"
       - ".github/workflows/check-iso.yml"
   workflow_dispatch:
 
@@ -22,8 +26,13 @@ permissions:
 jobs:
   check:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [smoke, install]
+    name: ${{ matrix.test }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Get the code
         uses: actions/checkout@v4
@@ -38,7 +47,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect python3-pyte
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils ovmf xorriso openssl python3-pexpect python3-pyte
 
       - name: Download the ISO
         id: iso
@@ -61,13 +70,17 @@ jobs:
           ls -l build
 
       - name: Check the ISO
-        if: steps.iso.outputs.skip != 'yes'
+        if: steps.iso.outputs.skip != 'yes' && matrix.test == 'smoke'
         run: python3 installer/iso/smoke-iso.py build/universal-installer.iso
 
-      - name: Upload the serial log
-        if: always()
+      - name: Install from the ISO
+        if: steps.iso.outputs.skip != 'yes' && matrix.test == 'install'
+        run: python3 installer/iso/e2e-install.py build/universal-installer.iso
+
+      - name: Upload the console log
+        if: always() && steps.iso.outputs.skip != 'yes'
         uses: actions/upload-artifact@v4
         with:
-          name: iso-smoke-log
-          path: build/iso-smoke.log
+          name: console-${{ matrix.test }}
+          path: build/*.log
           if-no-files-found: ignore

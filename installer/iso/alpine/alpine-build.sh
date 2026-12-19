@@ -30,13 +30,15 @@ setup=$payload/universal/backend/setup
 
 say "installing the build tools"
 apk add --no-cache --quiet abuild alpine-conf apk-tools busybox fakeroot syslinux \
-	xorriso squashfs-tools mtools grub grub-efi git musl-locales
+	xorriso squashfs-tools mtools grub grub-efi git musl-locales openssl
 
 # A signing key for the ISO's repository and its kernel modules. Its public
 # half goes into the ISO's initramfs, so the live system trusts the
 # repository, and from there into every installed system.
+# We are root already: SUDO is empty (else it calls doas, which is not here).
 say "making a signing key"
-abuild-keygen -a -i -n >/dev/null 2>&1 || die "abuild-keygen failed"
+SUDO='' USER=${USER:-root} PACKAGER=${PACKAGER:-Universal ISO <iso@localhost>} \
+	abuild-keygen -a -i -n || die "abuild-keygen failed"
 
 say "getting Alpine's image scripts (aports $release-stable)"
 aports=$build/aports
