@@ -1,7 +1,7 @@
 // dotfiles.zig: the Dotfiles step, a text field for the git repository with
-// your configs. When the install is online the backend checks it out over your
-// home as a bare repository with void-dotfiles (backend/hooks/90-finish.sh);
-// offline it leaves a note in your home instead. Empty means no dotfiles: the defaults stay.
+// the default settings of every box. The backend clones it to
+// /usr/local/share/dotfiles, owned by root (backend/hooks/90-finish.sh): from
+// the address when online, else from the ISO's copy. Empty means none.
 const std = @import("std");
 const app = @import("../app.zig");
 const ui = @import("../ui.zig");

@@ -2,9 +2,11 @@
 # Puts the dotfiles (the system's default settings for every box) at
 # /usr/local/share/dotfiles: a git clone owned by root, updated with
 # `doas git -C /usr/local/share/dotfiles pull`. Online it is cloned from
-# VOID_DOTFILES_URL; offline from the copy on the ISO (dotfiles.bundle), with
-# its remote set to the URL so a later pull works. Then takes the first
-# snapshot "fresh install", adds it to the GRUB menu and unmounts.
+# VOID_DOTFILES_URL. Offline, or when that clone fails, the ISO's copy is used
+# (dotfiles.bundle, made from the address in dotfiles.url), but only when it is
+# a copy of that same address. An empty VOID_DOTFILES_URL means no dotfiles.
+# Then takes the first snapshot "fresh install", adds it to the GRUB menu and
+# unmounts.
 set -eu
 # shellcheck source=../lib.sh disable=SC1091
 . "$(dirname -- "$0")/../lib.sh"
@@ -17,29 +19,30 @@ url=${VOID_DOTFILES_URL:-}
 dest=/usr/local/share/dotfiles
 bundle=$setup/dotfiles.bundle
 
+# bundle_matches: whether the ISO's copy is a copy of $url.
+bundle_matches() {
+	[ -f "$bundle" ] && [ -f "$setup/dotfiles.url" ] &&
+		[ "$(cat "$setup/dotfiles.url")" = "$url" ]
+}
+
 clone_dotfiles() {
 	rm -rf "${T:?}$dest"
 	mkdir -p "$T/usr/local/share"
-	if [ "${VOID_ONLINE:-0}" = 1 ] && [ -n "$url" ] &&
-		git clone --quiet "$url" "$T$dest"; then
+	if [ "${VOID_ONLINE:-0}" = 1 ] && git clone --quiet "$url" "$T$dest"; then
 		say "dotfiles: cloned from $url"
 		return 0
 	fi
-	[ -f "$bundle" ] || return 1
+	bundle_matches || return 1
 	rm -rf "${T:?}$dest"
 	git clone --quiet "$bundle" "$T$dest" || return 1
-	if [ -n "$url" ]; then
-		git -C "$T$dest" remote set-url origin "$url"
-	else
-		git -C "$T$dest" remote remove origin
-	fi
+	git -C "$T$dest" remote set-url origin "$url"
 	say "dotfiles: copied from the ISO (pull later for updates: doas git -C $dest pull)"
 }
 
-if [ -z "$url" ] && [ ! -f "$bundle" ]; then
+if [ -z "$url" ]; then
 	say "dotfiles: none chosen; boxes start without system defaults"
 else
-	[ -z "$url" ] || check_url "$url"
+	check_url "$url"
 	if clone_dotfiles; then
 		chown -R 0:0 "$T$dest"
 		chmod -R go-w "$T$dest"
@@ -49,7 +52,7 @@ else
 			grep -qxF "$dest" ||
 			git config --file "$T/etc/gitconfig" --add safe.directory "$dest"
 	else
-		warn "the dotfiles could not be put in $dest; boxes start without system defaults"
+		warn "the dotfiles could not be put in $dest (offline, and the ISO has no copy of $url); boxes start without system defaults"
 	fi
 fi
 

@@ -15,14 +15,17 @@ pub var environ: *std.process.Environ.Map = undefined;
 /// Paths the installer reads or writes; tests point them elsewhere.
 pub const Paths = struct {
     runtime_dir: []const u8 = "/run/void-installer",
-    offline_repo: []const u8 = "/run/initramfs/live/void/repo",
+    // The live ISO's boot medium is bound here at boot (local.d/live.start);
+    // its apks/ is the package repository.
+    offline_repo: []const u8 = "/run/initramfs/live/apks",
     live_mount: []const u8 = "/run/initramfs/live",
     wifi_conf: []const u8 = "/etc/NetworkManager/conf.d/wifi-backend.conf",
     xkb_file: []const u8 = "/tmp/void-xkb",
+    // musl has no such list: the live ISO writes one from musl-locales.
     locales_supported: []const u8 = "/usr/share/i18n/SUPPORTED",
-    // Void's glibc lists the same locales here, one commented line each.
+    // glibc systems list the same locales here, one commented line each.
     libc_locales: []const u8 = "/etc/default/libc-locales",
-    keymaps: []const u8 = "/usr/share/kbd/keymaps",
+    keymaps: []const u8 = "/usr/share/keymaps",
     xkb_rules: []const u8 = "/usr/share/X11/xkb/rules/base.lst",
     zoneinfo: []const u8 = "/usr/share/zoneinfo",
     install_log: []const u8 = "/var/log/void-install.log",

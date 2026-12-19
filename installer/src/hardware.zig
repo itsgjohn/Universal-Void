@@ -145,7 +145,7 @@ fn summarizeGPU(gpu_lines: []const []const u8) []const u8 {
 
 // ───────────────────────── exit ─────────────────────────
 
-/// Runs the done screen's choice. Plain reboot and poweroff work under runit;
+/// Runs the done screen's choice. Plain reboot and poweroff work under OpenRC;
 /// anything else just returns, ending the session to a shell.
 pub fn applyExit(action: []const u8) void {
     if (!eql(u8, action, "reboot") and !eql(u8, action, "poweroff")) return;

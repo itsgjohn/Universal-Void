@@ -1,0 +1,16 @@
+#!/bin/sh
+# Live system: binds the boot medium (the ISO, mounted by Alpine's init under
+# /media) at /run/initramfs/live, where the installer looks for it: its
+# apks/ is the package repository and universal/ holds the installer, the
+# backend and the system's files.
+live=/run/initramfs/live
+mountpoint -q "$live" && exit 0
+for d in /media/*; do
+	if [ -e "$d/apks/.boot_repository" ] && [ -d "$d/universal" ]; then
+		mkdir -p "$live"
+		mount --bind "$d" "$live" && mount -o remount,bind,ro "$live"
+		exit 0
+	fi
+done
+echo "live.start: no boot medium with universal/ under /media" >&2
+exit 1

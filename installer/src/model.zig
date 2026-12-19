@@ -165,7 +165,7 @@ pub fn steps() []const Step {
         .{ .id = .locale, .key = pickKey(.locale), .title = i18n.t("System locale"), .items = locales(), .desc = desc(&.{ i18n.t("Language and formats of the installed system."), i18n.t("Extra languages are installed alongside it.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main language · tab keep extra · / search") } },
         .{ .id = .timezone, .key = pickKey(.timezone), .title = i18n.t("Time zone"), .items = timezones(), .desc = desc(&.{i18n.t("Press / to search a Region/City or a fixed offset such as UTC-3.")}) },
         .{ .id = .network, .key = pickKey(.network), .title = i18n.t("Network") },
-        .{ .id = .dotfiles, .key = pickKey(.dotfiles), .title = i18n.t("Dotfiles"), .desc = desc(&.{ i18n.t("A git repository with your configs, checked out over your"), i18n.t("home folder. Leave it empty for the defaults.") }) },
+        .{ .id = .dotfiles, .key = pickKey(.dotfiles), .title = i18n.t("Dotfiles"), .desc = desc(&.{ i18n.t("A git repository with the default settings of every box,"), i18n.t("cloned to /usr/local/share/dotfiles. Leave it empty for none.") }) },
         .{ .id = .boxes, .key = pickKey(.boxes), .title = i18n.t("Boxes"), .desc = desc(&.{ i18n.t("Boxes run your terminal tools and apps in containers."), i18n.t("Pick the image they start from.") }) },
         .{ .id = .hardware, .key = pickKey(.hardware), .title = i18n.t("Hardware") },
         .{ .id = .diskpick, .key = pickKey(.diskpick), .title = i18n.t("Target disk"), .items = diskItems(), .numbered = true, .desc = desc(&.{ i18n.t("Pick the disk to install onto."), i18n.t("Everything after this applies to it.") }) },

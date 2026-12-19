@@ -1,0 +1,19 @@
+# The live system's inittab: tty1 and the serial console skip the login
+# prompt and run the installer as root (live-installer); tty2 to tty6 offer
+# a normal login (root, no password).
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+
+tty1::respawn:/sbin/getty -n -l /usr/local/bin/live-installer 38400 tty1 linux
+tty2::respawn:/sbin/getty 38400 tty2
+tty3::respawn:/sbin/getty 38400 tty3
+tty4::respawn:/sbin/getty 38400 tty4
+tty5::respawn:/sbin/getty 38400 tty5
+tty6::respawn:/sbin/getty 38400 tty6
+# A modern TERM makes the installer draw solid bars and boxes; vt100 would
+# switch it to its plain-ASCII fallback.
+ttyS0::respawn:/sbin/getty -n -l /usr/local/bin/live-installer -L 115200 ttyS0 xterm-256color
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

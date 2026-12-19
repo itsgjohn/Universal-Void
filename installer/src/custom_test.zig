@@ -122,7 +122,8 @@ test "offline repository handoff" {
     app.paths.offline_repo = e.dir;
     var m = customModel(p1, p3);
     try t.expectEqual(null, h.envValue(h.installEnv(&m), "VOID_OFFLINE_REPO")); // empty directory
-    for ([_][]const u8{ "x86_64-repodata", "base-1_1.x86_64.xbps" }) |name| {
+    try std.Io.Dir.cwd().createDirPath(t.io, app.join(&.{ e.dir, "/x86_64" }));
+    for ([_][]const u8{ "x86_64/APKINDEX.tar.gz", "x86_64/alpine-base-3.25.0-r0.apk" }) |name| {
         try std.Io.Dir.cwd().writeFile(t.io, .{ .sub_path = app.join(&.{ e.dir, "/", name }), .data = "" });
     }
     for ([_]bool{ false, true }) |online| {

@@ -109,11 +109,11 @@ fn switchWifiBackend(backend: []const u8) bool {
     std.Io.Dir.cwd().writeFile(app.io, .{ .sub_path = app.paths.wifi_conf, .data = body }) catch return false;
     const to_wpa = eql(u8, backend, "wpa_supplicant");
     const leaving: []const u8 = if (to_wpa) "iwd" else "wpa_supplicant";
-    // Under runit NetworkManager cannot start iwd by D-Bus activation, so the
-    // supervised service is raised by hand; wpa_supplicant is bus-activated.
-    _ = app.succeeds(&.{ "sv", "down", leaving });
-    if (!to_wpa) _ = app.succeeds(&.{ "sv", "up", "iwd" });
-    if (!app.succeeds(&.{ "sv", "restart", "NetworkManager" })) return false;
+    // NetworkManager cannot start iwd by D-Bus activation, so its OpenRC
+    // service is started by hand; wpa_supplicant is bus-activated.
+    _ = app.succeeds(&.{ "rc-service", leaving, "stop" });
+    if (!to_wpa) _ = app.succeeds(&.{ "rc-service", "iwd", "start" });
+    if (!app.succeeds(&.{ "rc-service", "networkmanager", "restart" })) return false;
     for (0..20) |_| {
         if (app.run(&.{ "nmcli", "-t", "-f", "TYPE,STATE", "dev" })) |out| {
             if (contains(out, "wifi:")) break;
@@ -143,21 +143,22 @@ pub fn netOnline() bool {
     }
     // No default route: probe over HTTPS. Many firewalls drop ping even where
     // package mirrors are reachable.
-    return app.succeeds(&.{ "curl", "-fsS", "--max-time", "4", "-o", "/dev/null", "https://repo-default.voidlinux.org/" });
+    return app.succeeds(&.{ "curl", "-fsS", "--max-time", "4", "-o", "/dev/null", "https://dl-cdn.alpinelinux.org/" });
 }
 
-/// The path of the live medium's package repository, when it has a usable one.
+/// The path of the live medium's package repository (an apk repository:
+/// x86_64/APKINDEX.tar.gz and the packages beside it), when it has a usable one.
 pub fn offlineRepo() ?[]const u8 {
     const path = app.paths.offline_repo;
-    // Screens ask every frame, so the scratch string goes in the frame arena.
-    const index = ui.cat(&.{ path, "/x86_64-repodata" });
+    // Screens ask every frame, so the scratch strings go in the frame arena.
+    const index = ui.cat(&.{ path, "/x86_64/APKINDEX.tar.gz" });
     const st = std.Io.Dir.cwd().statFile(app.io, index, .{}) catch return null;
     if (st.kind == .directory) return null;
-    var dir = std.Io.Dir.cwd().openDir(app.io, path, .{ .iterate = true }) catch return null;
+    var dir = std.Io.Dir.cwd().openDir(app.io, ui.cat(&.{ path, "/x86_64" }), .{ .iterate = true }) catch return null;
     defer dir.close(app.io);
     var it = dir.iterate();
     while (it.next(app.io) catch return null) |entry| {
-        if (endsWith(u8, entry.name, ".xbps")) return path;
+        if (endsWith(u8, entry.name, ".apk")) return path;
     }
     return null;
 }

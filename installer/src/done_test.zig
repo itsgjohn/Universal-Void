@@ -33,8 +33,8 @@ fn record(argv: []const []const u8) app.Output {
     return .{ .ok = true, .stdout = "" };
 }
 
-// systemctl does not exist under runit; the plain commands exist under both
-// init systems.
+// systemctl does not exist under OpenRC; the plain commands exist under
+// every init system.
 test "applyExit runs commands every live medium ships" {
     const e = h.Env.init();
     defer e.deinit();

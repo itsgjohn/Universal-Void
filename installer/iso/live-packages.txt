@@ -1,26 +1,27 @@
-# Extra packages of the live USB, not of the installed system (that list is
-# system/packages.txt). One or more per line; "#" starts a comment.
-# void-mklive adds base-system and the kernel itself.
+# Packages of the live system, not of the installed one (that list is
+# system/packages.txt). They go into the live system's /etc/apk/world, and the
+# live system installs them into RAM from the ISO's repository at boot. One or
+# more per line; "#" starts a comment.
 
-# Disk tools for the backend (sfdisk, cfdisk, wipefs and lsblk come with
-# base-system's util-linux)
-btrfs-progs
-dosfstools
+alpine-base
 
-# Network: Wi-Fi, the online check, and time zone detection
-NetworkManager
-dbus
-curl
-jq
+# Devices and the network: udev (as on the installed system), D-Bus,
+# NetworkManager with Wi-Fi
+eudev udev-init-scripts udev-init-scripts-openrc
+dbus dbus-openrc
+networkmanager networkmanager-openrc networkmanager-wifi networkmanager-cli
+wpa_supplicant
 
-# Keyboard data for the keyboard step (console keymaps and XKB layouts), time
-# zones, and the hardware step's GPU line
-kbd
-xkeyboard-config
-tzdata
-pciutils
+# The online check, time zone detection and the dotfiles clone
+curl jq git ca-certificates
 
-# No linux-firmware packages (guest-build.sh keeps them out): they are in the
-# offline repository already, and void-live-firmware unpacks only what the
-# network devices need from there at boot. zstd and tar read the packages.
-zstd
+# Disk tools for the TUI and the backend
+util-linux util-linux-misc lsblk findmnt blkid wipefs sfdisk cfdisk lscpu mount umount
+btrfs-progs dosfstools e2fsprogs
+
+# The keyboard and locale steps (console keymaps, XKB layouts, the locale
+# names), time zones, the hardware step's GPU line
+kbd xkeyboard-config musl-locales tzdata pciutils
+
+# Terminal descriptions for the serial console (xterm-256color)
+ncurses-terminfo-base
