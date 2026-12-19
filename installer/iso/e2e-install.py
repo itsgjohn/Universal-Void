@@ -214,8 +214,9 @@ def check_installed(tmp, disk, vars_fd):
              "for i in $(seq 60); do ip -4 route | grep -q default && break; sleep 1; done; ip -4 route | grep default")
     vm.check("apk adds a package from Alpine's repositories", "apk add --no-progress tree", 600)
     vm.check("apk took a snapshot first", "snap list", want=r"apk: ")
+    vm.check("the GRUB menu lists snapshot 2", "grep -c '@snapshots/2/snapshot' /boot/grub/grub.cfg")
     title = vm.check("snapshot 1's menu title",
-                     r"sed -n \"s/^[[:space:]]*menuentry '\(Snapshot 1,[^']*\)'.*/\1/p\" /boot/grub/grub.cfg",
+                     "sed -n \"s/^[[:space:]]*menuentry '\\(Snapshot 1,[^']*\\)'.*/\\1/p\" /boot/grub/grub.cfg",
                      want=r"Snapshot 1,").splitlines()[-1]
     vm.check("next boot: snapshot 1", f"grub-reboot \"Snapshots (read-only)>{title}\"")
     vm.p.sendline("reboot")

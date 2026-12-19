@@ -297,9 +297,11 @@ cmd_grub_update() {
         note "grub-mkconfig is missing; the GRUB menu was not updated"
         return 0
     fi
-    if grub-mkconfig -o "$GRUB_CFG" >/dev/null 2>&1; then
+    if err=$(grub-mkconfig -o "$GRUB_CFG" 2>&1 >/dev/null); then
         note "GRUB menu updated"
     else
+        # grub-mkconfig also writes its progress to stderr: show the end.
+        printf '%s\n' "$err" | tail -n 3 | sed 's/^/snap: grub-mkconfig: /' >&2
         echo "snap: the GRUB menu could not be updated (run: doas grub-mkconfig -o $GRUB_CFG)" >&2
     fi
 }
