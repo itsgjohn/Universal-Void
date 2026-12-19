@@ -5,17 +5,18 @@ all of it. Pick the page that answers your question.
 
 ## The project in 30 seconds
 
-This project makes **one file**: a live ISO called `void-installer.iso`.
+This project makes **one file**: a live ISO called `universal-installer.iso`.
 
 1. You write the ISO to a USB stick.
 2. You boot a computer from the stick.
 3. The installer starts **by itself**. You don't type anything to launch it.
-4. It asks a few questions and installs Void Linux onto the disk. It needs no
-   internet, because every package is already on the stick.
-5. You reboot and get the Mango desktop with the Noctalia shell. Snapshots
-   let you undo a bad update.
+4. It asks a few questions and installs Alpine Linux onto the disk. It needs
+   no internet, because every package is already on the stick.
+5. You reboot and log in. The login starts your desktop box and opens a
+   console in it. Snapshots let you undo a bad update.
 
-GitHub builds a new ISO by itself every time you push a change.
+GitHub builds a new ISO by itself every time you push a change, and tests it
+in a virtual machine.
 
 ## Which page do I need?
 
@@ -28,9 +29,8 @@ GitHub builds a new ISO by itself every time you push a change.
 | Know what one specific file does | [files/](files/README.md) |
 | Know what to learn, and in what order | [05-what-to-learn.md](05-what-to-learn.md) |
 | See what is unfinished or untested | [06-known-issues.md](06-known-issues.md) |
-| Look up a word (runit, subvolume, TUI…) | [07-words.md](07-words.md) |
-| Use the installed system (snapshots, updates) | [08-using-the-system.md](08-using-the-system.md) |
-| Bring a Void system I already have up to date, without reinstalling | [09-update-an-existing-void.md](09-update-an-existing-void.md) |
+| Look up a word (OpenRC, subvolume, box…) | [07-words.md](07-words.md) |
+| Use the installed system (boxes, snapshots, updates) | [08-using-the-system.md](08-using-the-system.md) |
 
 ## Suggested reading order, first time
 
@@ -44,7 +44,7 @@ GitHub builds a new ISO by itself every time you push a change.
 
 ```
 README.md            the front page of the repository
-.github/workflows/   the recipe GitHub follows to build the ISO
+.github/workflows/   the recipes GitHub follows to build and test the ISO
 docs/                this guide
 installer/           the installer program, the install scripts, the ISO build
 system/              what the installed system is made of

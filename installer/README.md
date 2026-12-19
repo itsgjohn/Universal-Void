@@ -1,15 +1,21 @@
-# Void installer TUI
+# The installer
 
-The full-screen installer on the Void live USB. It collects the install choices
+The full-screen installer on the live USB. It installs an Alpine Linux host
+(apk, OpenRC, Btrfs with snapshots, Podman and boxes). Names in the code still
+say "void" (`void-installer`, `VOID_*` variables) from when it installed Void;
+they are only names.
+
+The installer It collects the install choices
 and hands them to a POSIX sh backend. Written in Zig 0.17.1 with no third-party
 packages; a fork of Ryoku's installer front-end (see `NOTICE`, GPL-3.0 in
 `LICENSE`), first adapted in Go (`../installer-tui/`, kept as reference).
 
 **Status: working installer.** The backend partitions the disk, makes a btrfs
-root with subvolumes, installs Void from the package repository on the live USB
-(`system/packages.txt`), applies `system/` (the files of
-the Universal-Void project), sets up accounts and GRUB, and clones the
-dotfiles when online. `iso/` builds the live USB.
+root with subvolumes, installs Alpine from the package repository on the live
+USB (`system/packages.txt`), applies `system/` (the files of the
+Universal-Void project), sets up accounts, boxes and GRUB, puts the dotfiles in
+`/usr/local/share/dotfiles` and takes the first snapshot. `iso/` builds the
+live USB.
 
 ## Run it
 
@@ -124,9 +130,10 @@ installs; moving the cursor selects No again.
 
 ## Keyboard and languages
 
-Only what is chosen here is installed: the chosen locales are enabled in
-`/etc/default/libc-locales`, the layouts go into Mango's config. Fonts are not
-chosen: every install gets the packages `system/packages.txt` lists.
+The main locale becomes `LANG` (`/etc/profile.d/00-lang.sh`); musl needs
+nothing installed per language. The layouts go into `/etc/profile.d/30-keyboard.sh`
+(`XKB_DEFAULT_*`), which the desktop box reads. Fonts are not chosen: every
+install gets the packages `system/packages.txt` lists.
 
 - **Keyboard**: `enter` picks the main layout, which is also the console keymap.
   `tab` (or `space` outside a search) adds more layouts. With two or more
@@ -141,9 +148,9 @@ chosen: every install gets the packages `system/packages.txt` lists.
 
 | List | Read from | Fallback |
 | --- | --- | --- |
-| Console keymaps | `/usr/share/kbd/keymaps/**/*.map.gz` | `localectl list-keymaps` |
+| Console keymaps | `/usr/share/keymaps/**/*.map.gz` (kbd) | `localectl list-keymaps` |
 | XKB layouts and variants | `/usr/share/X11/xkb/rules/base.lst` | `localectl` |
-| Locales (UTF-8) | `/usr/share/i18n/SUPPORTED`, then `/etc/default/libc-locales` | `locale -a` |
+| Locales (UTF-8) | `/usr/share/i18n/SUPPORTED` (the ISO writes it from musl-locales) | `locale -a` |
 | Time zones | `/usr/share/zoneinfo` | `timedatectl list-timezones` |
 
 The paths are in `app.paths` (`src/app.zig`).
@@ -200,18 +207,22 @@ files or the mount tree, not variables. Hooks source `backend/lib.sh`;
 
 - `filesystems`: btrfs subvolumes `@`, `@home`, `@snapshots`, `@log`, `@cache`
   (and `@swap` with a swapfile), mounted `noatime,compress=zstd:1`.
-- `install-packages`: `xbps-install` from `VOID_OFFLINE_REPO` only, with the
-  list from `system/packages.txt`.
+- `install-packages`: `apk add` from `VOID_OFFLINE_REPO` (and Alpine's
+  repositories when online), with the list from `system/packages.txt`; then
+  writes the new system's own repository list.
 - `configure`: copies `system/files/` into the target and installs `snap`;
-  writes the host name, time zone, locales, keymap and Mango keyboard settings.
+  writes the host name, time zone, language, keymap and keyboard layouts,
+  fstab, the OpenRC services and the initramfs.
 - `boxes`: installs boxes from `system/boxes/` with its `install.sh`, writes
   `/etc/boxes/boxes.conf`, points every account's Podman at the shared
   read-only image store `/usr/lib/containers/storage`, and loads the default
   image there from the ISO (or leaves it to the `boxes-load` service at the
   first boot).
-- `finish`: checks the dotfiles out over the home folder with `void-dotfiles`
-  when online (a bare clone in `~/.config/dotfiles.git`; a file it replaces is
-  kept as `NAME.bak`), or leaves a note in the home folder to run it later.
+- `bootloader`: GRUB in `EFI/alpine` (and the fallback `EFI/BOOT` on a whole
+  disk), with os-prober.
+- `finish`: clones the dotfiles to `/usr/local/share/dotfiles`, owned by root,
+  when online; offline it uses the copy on the ISO if it came from the same
+  URL. Then takes snapshot 1 ("fresh install") and writes the GRUB menu.
 
 The live USB carries `system/` as `backend/setup/` (`VOID_SETUP_DIR`
 overrides it).
@@ -239,9 +250,9 @@ is written there.
 | `VOID_ROOT_MODE`, `VOID_ROOT_PASSWORD_HASH` | `locked` or `password`. |
 | `VOID_EXTRA_USERS_FILE` | Private TSV of other accounts. |
 | `VOID_HOME_LIMIT_BYTES` | Optional; no screen sets it yet. |
-| `VOID_OFFLINE_REPO` | The live USB's repository (`/run/initramfs/live/void/repo`); required. |
+| `VOID_OFFLINE_REPO` | The live USB's repository (`/run/initramfs/live/apks`); required. |
 | `VOID_ONLINE` | `1` when connected: clone the dotfiles, keep the Wi-Fi, detect an `auto` time zone. |
-| `VOID_DOTFILES_URL` | Git URL to clone into the administrator's home; empty for none. |
+| `VOID_DOTFILES_URL` | Git URL cloned to `/usr/local/share/dotfiles`; empty for none. |
 | `VOID_BOXES` | `default`, `own` or `none`: the boxes image. |
 | `VOID_BOXES_IMAGE` | own only: the image name. |
 | `VOID_SERIAL_CONSOLE=1` | Set by hand: a login and GRUB on `ttyS0` as well. |
@@ -270,15 +281,30 @@ Check ISO workflow runs it on the newest ISO).
 ## Live USB (`iso/`)
 
 ```
-sh iso/get-stock-iso.sh                     # Void's stock live ISO, checked
-python3 iso/build-iso.py [--keep] [--system DIR]
+sh iso/build-iso.sh [--system DIR]          # from the repository root
+python3 iso/smoke-iso.py build/universal-installer.iso
+python3 iso/e2e-install.py build/universal-installer.iso
 ```
 
-`build-iso.py` compiles the installer, packs it with `backend/`, `system/`,
-the scripts here and the newest void-mklive, and boots the stock ISO in a
-headless QEMU VM. There `guest-build.sh` downloads every package
-`system/packages.txt` can need into a repository, then runs
-mklive with `live-packages.txt`, `overlay/` (tty1 starts the installer) and
-`postsetup.sh` (puts the repository on the ISO). The result is
-`build/void-installer.iso`; the VM's console goes to `build/iso-build.log`.
-It needs about 15 GB of free space and is much faster with `/dev/kvm`.
+`build-iso.sh` compiles the installer, puts it with `backend/`, `system/` (as
+`backend/setup/`), a copy of the dotfiles and the licences in
+`build/payload`, then runs `iso/alpine/alpine-build.sh` in an `alpine:3.25`
+container (Podman or Docker; `CONTAINER_ENGINE` picks). That runs Alpine's
+own image tool, `mkimage.sh` from aports, with the profile
+`iso/alpine/mkimg.universal.sh`:
+
+- `apks/` on the ISO: a signed repository with every package of
+  `system/packages.txt` and `live-packages.txt`, with their dependencies;
+- `universal.apkovl.tar.gz`: the live system's settings, made by
+  `iso/alpine/genapkovl-universal.sh` from `live/` (tty1 and the serial
+  console start `live-installer`, which starts the installer);
+- `universal/`: the installer, its backend and the system files.
+
+`--system DIR` uses DIR in place of `system/`: the Build ISO workflow passes
+a copy with the boxes images in it (`iso/get-boxes-image.sh`). The result is
+`build/universal-installer.iso`. The build needs Alpine's package mirror.
+
+`smoke-iso.py` boots the ISO in QEMU and walks the installer to the Boxes
+step. `e2e-install.py` installs offline onto a UEFI VM disk, then boots the
+installed system, its first snapshot and a rollback. Both write the console
+to `build/*.log`.

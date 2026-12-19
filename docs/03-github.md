@@ -5,7 +5,9 @@ GitHub build a fresh ISO for you. You don't need a powerful PC, Zig or QEMU.
 `git` is enough.
 
 The recipe GitHub follows is `.github/workflows/build-iso.yml`. Comments in it
-explain each step.
+explain each step. After the build it runs `.github/workflows/check-iso.yml`,
+which installs the new ISO in a virtual machine and checks the result.
+`test-boxes.yml` tests `boxes` with the real images whenever `boxes` changes.
 
 ---
 
@@ -27,17 +29,17 @@ password.
 
 On github.com, click **New repository**:
 
-- Name: anything you like, for example `void-installer`.
+- Name: anything you like, for example `universal-installer`.
 - **Public** (recommended). Public repositories get free, unlimited build
   minutes and free storage for the ISO. A private repository on the free plan
   has only 500 MB of storage for build results, which is too small for a
-  2.8 GB ISO. Public also meets the GPL licence's rule that the installer's
+  multi-gigabyte ISO. Public also meets the GPL licence's rule that the installer's
   source must be available to anyone you give the ISO to.
 - **Don't** tick "Add a README", ".gitignore" or "license". The repository
   must start empty.
 
 Or do the same from the terminal, inside the project folder:
-`gh repo create void-installer --public --source . --remote origin`.
+`gh repo create universal-installer --public --source . --remote origin`.
 
 ### 3. Put the project into git and push it
 
@@ -48,7 +50,7 @@ git init -b main                 # start version history, branch named main
 git add -A                       # select every file (.gitignore skips build/)
 git status                       # look: no build/, no .iso, no secrets
 git commit -m "First version"
-git remote add origin https://github.com/<you>/void-installer.git
+git remote add origin https://github.com/<you>/universal-installer.git
 git push -u origin main
 ```
 
@@ -65,20 +67,23 @@ That push starts the first build.
 3. A yellow dot means it's running, a green tick means it passed, a red cross
    means it failed. Click the job to see each step and its output.
 
-A build takes roughly 45 to 90 minutes. The quick checks run first. If one of
-them fails, the run stops within a few minutes and no time is spent on the
-ISO.
+A build takes roughly 20 to 30 minutes, and the VM checks after it up to an
+hour more. The quick checks run first. If one of them fails, the run stops
+within a few minutes and no time is spent on the ISO.
 
 ## Downloading the ISO
 
 On the finished (green) run's page, scroll down to **Artifacts** and click
-**void-installer-iso**. You get a zip file with the ISO inside:
+**universal-installer-iso**. You get a zip file with the ISO inside:
 
 ```sh
-unzip void-installer-iso.zip      # gives void-installer.iso
+unzip universal-installer-iso.zip      # gives universal-installer.iso
 ```
 
-Or from the terminal: `gh run download --name void-installer-iso`.
+Or from the terminal: `gh run download --name universal-installer-iso`.
+
+The run also has **console-smoke** and **console-install**: the VM's screen
+output from the two checks, useful when one of them fails.
 
 GitHub keeps each ISO for **30 days**. To keep one longer, save it yourself.
 You can change the number at `retention-days:` in the workflow (90 at most).
@@ -88,7 +93,7 @@ Then flash it: see "Step 5" in
 
 ## Building again without changing anything
 
-Void's packages change every day, so a rebuild gives you a newer system. On
+Alpine's packages get updates all the time, so a rebuild gives you a newer system. On
 the Actions tab, click **Build ISO** on the left, then **Run workflow**.
 
 ## Your everyday routine
@@ -109,15 +114,17 @@ git push
 
 1. Click the red run, then the red step. The error is usually in the last
    lines.
-2. If the **Build the ISO** step failed, download the **iso-build-log**
-   artifact from the run's page. Read its end. The usual causes:
-   - a package in `system/packages.txt` no longer exists in Void;
-   - a mirror or the Universal repository (where Noctalia comes from) was
-     slow or down: press **Re-run jobs**;
-   - Void's ISO tool (void-mklive) changed something.
-3. If a **test** step failed, run the same command on your PC
+2. If the **Build the ISO** step failed, read the end of its output (lines
+   start with `alpine-build:` or `>>> mkimage`). The usual causes:
+   - a package in `system/packages.txt` or `installer/iso/live-packages.txt`
+     no longer exists in Alpine;
+   - Alpine's mirror or GitHub was slow or down: press **Re-run jobs**;
+   - Alpine's ISO tool (`mkimage.sh` in aports) changed something.
+3. If **smoke** or **install** failed, download its console artifact and read
+   the end: it shows what the VM printed last.
+4. If a **test** step failed, run the same command on your PC
    (see [02-make-a-change-and-build-an-iso.md](02-make-a-change-and-build-an-iso.md)).
-4. If GitHub warns that `actions/checkout@v4` or `actions/upload-artifact@v4`
+5. If GitHub warns that `actions/checkout@v4` or `actions/upload-artifact@v4`
    is old, raise the number in the workflow file (for example to `@v5`).
 
 ## Undoing a change

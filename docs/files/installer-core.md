@@ -106,7 +106,7 @@ saying what it does: read that first.
   (keymaps, time zones, the ISO's package repository). The tests swap this
   file's parts for fakes.
 - **Related:** `testing.zig`.
-- **Easy change:** A path in `paths`, if Void moves a file.
+- **Easy change:** A path in `paths`, if Alpine moves a file.
 
 ### `stream.zig`
 - **What:** Zig.

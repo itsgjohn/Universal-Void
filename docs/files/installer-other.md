@@ -28,25 +28,30 @@
 ### `installer/dev/test-backend.sh`
 - **What:** POSIX shell script.
 - **Does:** About 100 checks of the functions in `backend/lib.sh`, plus
-  checks that preflight refuses bad input and that `system/sync.list` names
-  every file under `system/files/` once. Uses scratch files only and never
-  touches a disk. Run it with `sh` and with `SH=dash`.
+  checks that preflight refuses bad input, that `exec_files` lists exactly the
+  programs under `system/files/`, and that `dev/fake-backend` matches the
+  hooks. Uses scratch files only and never touches a disk. Run it with `sh`
+  and with `SH=dash`.
 - **Learn:** POSIX sh.
 - **Related:** `backend/lib.sh`, `backend/hooks/10-preflight.sh`.
 - **Easy change:** Add a check when you add a function to `lib.sh`. Copy an
   existing `is …` or `run …` line.
 
-### `installer/dev/test-sync.sh`
+### `installer/dev/test-snap.sh`
+- **What:** POSIX shell script, run as root: `sudo sh dev/test-snap.sh`.
+- **Does:** Makes a Btrfs image file with the system's subvolumes and tests
+  `snap` on it: taking, keeping and pruning snapshots, the GRUB entries, a
+  rollback, and a rollback started from a snapshot boot. Deletes the image
+  at the end.
+- **Learn:** POSIX sh, Btrfs.
+- **Related:** `system/bin/snap`.
+
+### `installer/dev/test-boxes.sh`
 - **What:** POSIX shell script.
-- **Does:** Runs `void-sync --root` on a fake Void system in a scratch
-  folder, with stand-ins for `xbps-*`, `usermod` and `podman`. Checks that a
-  dry run and an "all no" run change nothing, that `--yes` brings the system
-  up to date (keeping replaced files as `.bak`, never installing fish or the
-  kernel), and that a second run finds 0 changes. Run it with `sh` and with
-  `SH=dash`.
-- **Learn:** POSIX sh.
-- **Related:** `void-sync`, `system/sync.list`.
-- **Easy change:** Add a `check` line when you add a part to `void-sync`.
+- **Does:** Tests `boxes` end to end with the real images and rootless
+  Podman: each template, shared boxes, the config layers, export, upgrade and
+  removal. The Test boxes workflow runs it.
+- **Related:** `system/boxes/`.
 
 ### `installer/dev/fake-backend`
 - **What:** POSIX shell script.
@@ -81,6 +86,6 @@
   ported.
 - **Learn:** Only that the GPL requires you to share the installer's source
   with anyone you give the ISO to. A public GitHub repository does that.
-- **Related:** `iso/build-iso.py` copies them onto the ISO.
+- **Related:** `iso/build-iso.sh` copies them onto the ISO.
 - **Easy change:** Don't remove them. Fill in the missing copyright years in
   `licenses/MIT.txt` before you share the ISO.

@@ -1,5 +1,12 @@
 # Installer recovery notes
 
+> **History only.** These notes describe how the Void-era installer was
+> rebuilt on 2026-12-08. On 2026-12-19 the system was reworked for Alpine:
+> the backend hooks were rewritten for apk and OpenRC, and every Void ISO
+> file named below (`iso/build-iso.py`, `get-stock-iso.sh`, `guest-build.sh`,
+> `postsetup.sh`, `overlay/`, the firmware scripts) was replaced by
+> `iso/build-iso.sh` and `iso/alpine/`. See `README.md` for what is there now.
+
 The original `installer/` folder was lost. It was rebuilt on 2026-12-08 from
 three sources:
 
