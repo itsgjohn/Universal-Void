@@ -1,9 +1,8 @@
 #!/bin/sh
-# Configures the new system: host name, time zone, keymap, locales,
-# Mango's keyboard layout and terminal key, fstab, the system files (zram,
-# session, automount, terminal chooser, fixes),
-# snap, firmware pruning, sudo, services, the Wi-Fi connection, and the
-# initramfs.
+# Configures the new system: host name, time zone, console keymap, language,
+# desktop keyboard layouts, the system files (services, login, automount,
+# zram, doas, FUSE, containers), snap, fstab, the services, the Wi-Fi
+# connection, and the initramfs.
 set -eu
 # shellcheck source=../lib.sh disable=SC1091
 . "$(dirname -- "$0")/../lib.sh"
@@ -14,7 +13,7 @@ T=$TARGET
 setup=$(setup_dir)
 
 # --- Host name -------------------------------------------------------------
-host=${VOID_HOSTNAME:-void}
+host=${VOID_HOSTNAME:-alpine}
 case $host in
 -* | *- | *[!A-Za-z0-9-]*) die "bad host name: $host" ;;
 esac
@@ -36,75 +35,65 @@ case $tz in
 esac
 [ -e "$T/usr/share/zoneinfo/$tz" ] || die "unknown time zone: $tz"
 ln -sfn "/usr/share/zoneinfo/$tz" "$T/etc/localtime"
-set_line "$T/etc/rc.conf" TIMEZONE "TIMEZONE=\"$tz\""
-set_line "$T/etc/rc.conf" HARDWARECLOCK 'HARDWARECLOCK="UTC"'
+echo "$tz" >"$T/etc/timezone"
+mkdir -p "$T/etc/conf.d"
+set_line "$T/etc/conf.d/hwclock" clock 'clock="UTC"'
 say "time zone: $tz"
 
 # --- Console keymap --------------------------------------------------------
 keymap=${VOID_KEYMAP:-us}
 check_value "$keymap"
-set_line "$T/etc/rc.conf" KEYMAP "KEYMAP=\"$keymap\""
+set_line "$T/etc/conf.d/loadkeys" keymap "keymap=\"$keymap\""
 say "console keymap: $keymap"
 
-# --- Locales: enable the chosen ones, then compile them ----------------------
-enable_locales "$T/etc/default/libc-locales"
-echo "LANG=${VOID_LOCALE:-en_US.UTF-8}" >"$T/etc/locale.conf"
-in_target xbps-reconfigure -f glibc-locales
-say "locales: $(grep -v '^#' "$T/etc/default/libc-locales" | awk '{ print $1 }' | tr '\n' ' ')"
+# --- Language and desktop keyboard layouts ---------------------------------
+mkdir -p "$T/etc/profile.d"
+lang_profile >"$T/etc/profile.d/00-lang.sh"
+xkb_profile >"$T/etc/profile.d/30-keyboard.sh"
+say "language: ${VOID_LOCALE:-en_US.UTF-8}; desktop layouts: ${VOID_XKB_LAYOUT:-us}"
+[ -z "${VOID_EXTRA_LOCALES:-}" ] ||
+	say "more languages need nothing installed on Alpine: set LANG to one of: $VOID_EXTRA_LOCALES"
 
 # --- System files and snap -------------------------------------------------
 run cp -R "$setup/files/." "$T/"
-install -m 0755 "$setup/bin/snap" "$T/usr/bin/snap"
+mkdir -p "$T/usr/local/sbin"
+install -m 0755 "$setup/bin/snap" "$T/usr/local/sbin/snap"
 for f in $(exec_files); do
 	[ ! -f "$T/$f" ] || chmod 0755 "$T/$f"
 done
-add_shell "$T/etc/shells" /usr/bin/void-session
+chmod 0600 "$T"/etc/doas.d/*.conf
+add_shell "$T/etc/shells" /bin/ash
+add_shell "$T/etc/shells" /bin/sh
 
-# --- Firmware: drop what this machine's absent PCI devices would need ----------
-# The target's own firmware-prune, reading this machine's /sys. Never fatal:
-# unpruned firmware only costs disk space.
-rc=0
-prune=$(sh "$T/usr/bin/firmware-prune" -r "$T" 2>&1) || rc=$?
-printf '%s\n' "$prune" | sed "s/^/[$STAGE] /"
-[ "$rc" -eq 0 ] || warn "firmware-prune failed (exit $rc); firmware may be only partly pruned"
-
-# --- Desktop: Mango's keyboard layout, and Noctalia started with it ----------
-mango=$T/etc/mango/config.conf
-if [ -f "$mango" ]; then
-	mango_keyboard "$mango"
-	mango_launcher "$mango"
-	mango_terminal "$mango"
-	mango_autostart "$mango"
-	say "Mango: layouts ${VOID_XKB_LAYOUT:-us}, Noctalia and boxes at start, terminal key opens void-term"
-else
-	warn "Mango is not installed: no desktop keyboard layout written"
-fi
+# The kernel modules rootless containers and config layers need.
+add_modules "$T/etc/modules" fuse tun
+# cgroups v2 only, which rootless Podman needs.
+set_line "$T/etc/rc.conf" rc_cgroup_mode 'rc_cgroup_mode="unified"'
 
 # --- fstab -----------------------------------------------------------------
 root_uuid=$(blkid -o value -s UUID "$(root_dev)")
 esp_uuid=$(blkid -o value -s UUID "$(esp_dev)")
-[ -n "$root_uuid" ] && [ -n "$esp_uuid" ] || die "no filesystem UUIDs"
+if [ -z "$root_uuid" ] || [ -z "$esp_uuid" ]; then
+	die "no filesystem UUIDs"
+fi
 fstab_lines "$root_uuid" "$esp_uuid" >"$T/etc/fstab"
 sed 's/^/[configure] fstab: /' "$T/etc/fstab"
 
-# --- sudo for the wheel group ----------------------------------------------
-mkdir -p "$T/etc/sudoers.d"
-sudo_wheel_rule >"$T/etc/sudoers.d/wheel"
-chmod 0440 "$T/etc/sudoers.d/wheel"
-
 # --- Services --------------------------------------------------------------
-mkdir -p "$T/etc/runit/runsvdir/default"
-for sv in $(services); do
-	if [ -d "$T/etc/sv/$sv" ]; then
-		ln -sfn "/etc/sv/$sv" "$T/etc/runit/runsvdir/default/$sv"
-		say "service enabled: $sv"
+runlevels | while read -r sv level; do
+	if [ -e "$T/etc/init.d/$sv" ]; then
+		in_target rc-update add "$sv" "$level" >/dev/null
+		say "service enabled: $sv ($level)"
 	else
 		warn "service not installed, skipped: $sv"
 	fi
 done
 if [ "${VOID_SERIAL_CONSOLE:-0}" = 1 ]; then
-	ln -sfn /etc/sv/agetty-ttyS0 "$T/etc/runit/runsvdir/default/agetty-ttyS0"
-	say "service enabled: agetty-ttyS0 (serial console)"
+	sed -i 's|^#*ttyS0::.*|ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100|' "$T/etc/inittab"
+	grep -q '^ttyS0::' "$T/etc/inittab" ||
+		echo 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100' >>"$T/etc/inittab"
+	add_shell "$T/etc/securetty" ttyS0
+	say "serial console: ttyS0"
 fi
 
 # --- The Wi-Fi network the live system is connected with --------------------
@@ -116,11 +105,12 @@ if [ "${VOID_ONLINE:-0}" = 1 ] && [ -d /etc/NetworkManager/system-connections ];
 		install -m 0600 "$c" "$dst/"
 		say "network connection copied: ${c##*/}"
 	done
-	if [ -f /etc/NetworkManager/conf.d/wifi-backend.conf ]; then
-		mkdir -p "$T/etc/NetworkManager/conf.d"
-		cp /etc/NetworkManager/conf.d/wifi-backend.conf "$T/etc/NetworkManager/conf.d/"
-	fi
 fi
 
-# --- Initramfs, now that fstab and the system files are in place -------------
-in_target dracut --regenerate-all --force
+# --- Initramfs, now that fstab and the modules are in place ------------------
+mkdir -p "$T/etc/mkinitfs"
+set_line "$T/etc/mkinitfs/mkinitfs.conf" features "features=\"$(initramfs_features)\""
+for dir in "$T"/lib/modules/*; do
+	[ -d "$dir" ] || continue
+	in_target mkinitfs "${dir##*/}"
+done

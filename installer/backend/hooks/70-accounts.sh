@@ -8,8 +8,19 @@ set -eu
 step accounts
 
 T=$TARGET
-# Every account gets a subuid/subgid range, for rootless containers.
-touch "$T/etc/subuid" "$T/etc/subgid"
+
+# The groups for drives and phones (storage) and the shared boxes (boxes), and
+# the service account the shared boxes run as. It never logs in; members of
+# the boxes group reach it through doas, for the boxes command alone.
+for g in storage boxes; do
+	grep -q "^$g:" "$T/etc/group" || in_target groupadd -r "$g"
+done
+if ! grep -q '^boxes:' "$T/etc/passwd"; then
+	in_target useradd -r -m -d /var/lib/boxes -s /sbin/nologin -g boxes \
+		-c "Shared boxes" boxes
+fi
+chmod 0750 "$T/var/lib/boxes"
+add_subids "$T" boxes
 
 # existing_groups <comma list>: the groups that exist in the new system.
 existing_groups() (
@@ -35,7 +46,9 @@ add_user() {
 	groups=$(existing_groups "$4")
 	say "account $1 (groups: ${groups:-none})"
 	# The hash is passed as an argument, never logged.
-	chroot "$T" useradd -m -s /usr/bin/void-session -c "$2" ${groups:+-G "$groups"} -p "$3" "$1"
+	chroot "$T" useradd -m -s /bin/ash -c "$2" ${groups:+-G "$groups"} -p "$3" "$1"
+	# A range of subordinate IDs, for rootless containers (boxes).
+	add_subids "$T" "$1"
 }
 
 admin=${VOID_USERNAME:-}

@@ -1,0 +1,14 @@
+#!/bin/sh
+# apk runs this before it changes anything (and again after, with
+# post-commit): a read-only snapshot of / to roll back to, noted with what apk
+# was asked to do (see: snap list). It never stops apk: a snapshot that can't
+# be taken is only reported. SNAP_SKIP=1 skips it.
+[ "${1:-}" = pre-commit ] || exit 0
+[ "${SNAP_SKIP:-0}" != 1 ] || exit 0
+[ -x /usr/local/sbin/snap ] || exit 0
+# Only a system booted normally from @ (not a snapshot, not a chroot without
+# /proc, not the live ISO) is snapshotted.
+grep -Eqs 'subvol=/?@( |,|$)' /proc/cmdline || exit 0
+what=$(tr '\0' ' ' </proc/$PPID/cmdline 2>/dev/null | cut -c1-60)
+/usr/local/sbin/snap take "apk: ${what:-changes}" || echo "snap: no snapshot was taken before this apk run" >&2
+exit 0

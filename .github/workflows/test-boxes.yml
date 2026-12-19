@@ -1,7 +1,10 @@
 name: Test boxes
 
-# Makes real boxes with rootless Podman from the Podman-Image images that
-# boxes.conf names, using system/boxes/ as the installer would install it.
+# Makes real boxes with rootless Podman from the Podman-Image images, using
+# system/boxes/ as the installer installs it, on a host prepared the way the
+# Alpine install prepares one (shared /, user_allow_other, dotfiles in
+# /usr/local/share/dotfiles, the boxes account and group, doas). The runner is
+# Ubuntu, not Alpine: what is tested is boxes, not the host.
 on:
   push:
     # TEST-TAGS: the test branch is tested too, until it is merged.
@@ -19,10 +22,13 @@ permissions:
 jobs:
   boxes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - name: Get the code
         uses: actions/checkout@v4
+
+      - name: Check the scripts
+        run: shellcheck -s sh system/boxes/boxes system/boxes/install.sh system/boxes/helpers/* installer/dev/test-boxes.sh
 
       - name: Enable KVM
         run: |
@@ -34,30 +40,38 @@ jobs:
       - name: Install what boxes needs on the host
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q podman crun socat xdg-dbus-proxy netavark aardvark-dns slirp4netns uidmap
+          sudo apt-get install -y -q podman crun fuse-overlayfs socat opendoas uidmap slirp4netns passt \
+            fonts-dejavu-core
           podman --version
           podman info --format '{{.Host.OCIRuntime.Name}} {{.Host.NetworkBackend}}'
 
-      - name: Prepare the host as Universal-Void does
+      - name: Prepare the host as the installer does
         run: |
           sudo mount --make-rshared /
-          sudo mkdir -p "/media/$USER"
-          sudo chown "$USER:" "/media/$USER"
+          grep -q '^user_allow_other' /etc/fuse.conf || echo user_allow_other | sudo tee -a /etc/fuse.conf
+          sudo mkdir -p /media
+          # The dotfiles (system defaults): a file the tests look for.
+          sudo mkdir -p /usr/local/share/dotfiles/.config/demo
+          echo sys | sudo tee /usr/local/share/dotfiles/.config/demo/a /usr/local/share/dotfiles/.config/demo/b >/dev/null
+          # The boxes account and group (hooks/70-accounts.sh), and doas (30-boxes.conf).
+          sudo groupadd -r boxes
+          sudo useradd -r -g boxes -d /var/lib/boxes -m -s /usr/sbin/nologin boxes
+          echo 'boxes:400000:65536' | sudo tee -a /etc/subuid /etc/subgid >/dev/null
+          sudo usermod -aG boxes "$USER"
+          uid=$(id -u boxes)
+          sudo install -d -o boxes -g boxes -m 0700 "/run/user/$uid"
+          sed -n '/^permit/p' system/files/etc/doas.d/30-boxes.conf | sudo tee /etc/doas.conf
+          sudo chmod 0400 /etc/doas.conf
           grep "^$USER:" /etc/subuid /etc/subgid
 
       - name: Install boxes
         run: |
-          sudo sh system/boxes/install.sh --prefix /usr/local
+          sudo sh system/boxes/install.sh
+          ls -l /usr/local/bin/boxes /etc/boxes /etc/boxes/templates
           boxes help | head -3
 
-      - name: Pull the images
-        run: |
-          for t in cli gui vm; do
-            img=$(sed -n "s/^image\.$t[[:space:]]*=[[:space:]]*//p" system/boxes/boxes.conf)
-            [ -n "$img" ] || img=$(sed -n 's/^image[[:space:]]*=[[:space:]]*//p' system/boxes/boxes.conf)
-            echo "$t: $img"
-            podman pull -q "$img"
-          done
-
       - name: Test boxes end to end
-        run: sh installer/dev/test-boxes.sh
+        # sudo -u gives a fresh login's groups, so the boxes group counts.
+        run: |
+          sudo --preserve-env=XDG_RUNTIME_DIR,HOME,PATH -u "$USER" \
+            env TEST_SHARED=1 TEST_KVM=1 sh installer/dev/test-boxes.sh

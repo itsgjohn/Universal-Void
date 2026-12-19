@@ -1,104 +1,327 @@
 #!/bin/sh
-# snap: snapshots and rollback of / on Btrfs. /home is never touched.
-# Layout: subvolume @ is /, subvolume @snapshots is mounted at /.snapshots.
-# A snapshot is /.snapshots/<id> (read-only), its date and note <id>.info.
+# snap: read-only snapshots of the system (Btrfs subvolume @, mounted at /),
+# a GRUB entry for each, and rollback. /home and the other subvolumes are
+# never touched. Needs only btrfs-progs. POSIX sh.
+#
+#   snap list                 the snapshots, newest last
+#   snap take [NOTE]          a snapshot of / now
+#   snap rollback N           make snapshot N the system (from the next boot)
+#   snap prune                delete the snapshots no longer kept
+#   snap grub                 print the GRUB entries (for /etc/grub.d/41_snapshots)
+#   snap grub-update          rewrite the GRUB menu
+#
+# Kept: the newest 3 snapshots, and every snapshot from the last 3 days,
+# whichever is more (SNAP_KEEP, SNAP_DAYS). apk takes one before it changes
+# anything (/etc/apk/commit_hooks.d/snap.pre-commit).
+#
+# Layout: subvolume @snapshots is mounted at /.snapshots; snapshot N is
+# /.snapshots/N/snapshot (read-only), its date and note /.snapshots/N/info.
+# A GRUB entry boots a snapshot read-only with its changes in memory
+# (Alpine's initramfs: rootflags=subvol=... overlaytmpfs=yes), to look around
+# or to run `snap rollback N` from it.
 set -eu
 
-dir=/.snapshots
-keep=${SNAP_KEEP:-10}             # snapshots kept after "snap update"
-min_free=${SNAP_MIN_FREE_MB:-2048} # free space "snap update" asks for
+ROOT=${SNAP_ROOT:-/}
+SDIR=${ROOT%/}/.snapshots
+KEEP=${SNAP_KEEP:-3}
+DAYS=${SNAP_DAYS:-3}
+CMDLINE=${SNAP_CMDLINE:-/proc/cmdline}
+GRUB_CFG=${SNAP_GRUB_CFG:-/boot/grub/grub.cfg}
 
-die() { echo "snap: $*" >&2; exit 1; }
-usage() {
-    echo "usage: snap new [note] | list | del <id> | update [xbps options] | rollback <id>" >&2
-    exit 2
+die() {
+    echo "snap: $*" >&2
+    exit 1
 }
-need_root() { [ "$(id -u)" -eq 0 ] || die "run as root (sudo snap ...)"; }
+note() { echo "snap: $*"; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run it as root (doas snap ...)"; }
+now() { echo "${SNAP_NOW:-$(date +%s)}"; }
 
-# All snapshot ids, oldest first.
+# ids: the snapshot numbers, oldest first.
 ids() {
-    for d in "$dir"/*/; do
-        d=${d%/}
-        case ${d##*/} in *[!0-9]*) ;; *) echo "${d##*/}" ;; esac
+    for d in "$SDIR"/*; do
+        n=${d##*/}
+        case $n in '' | *[!0-9]*) continue ;; esac
+        [ -d "$d/snapshot" ] && echo "$n"
     done | sort -n
 }
-exists() {
-    case $1 in '' | *[!0-9]*) die "not a snapshot id: '$1'" ;; esac
-    [ -d "$dir/$1" ] || die "no snapshot $1"
-}
-# True when / is this snapshot (booted from the GRUB snapshot menu).
-booted() { [ "$(findmnt -no FSROOT /)" = "/@snapshots/$1" ]; }
 
-new() {
-    id=$(ids | tail -n 1)
-    id=$((${id:-0} + 1))
-    btrfs subvolume snapshot -r / "$dir/$id" >/dev/null
-    printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" | tr '\n' ' ' >"$dir/$id.info"
-    echo "snapshot $id created"
+# info N KEY: a value from snapshot N's info file.
+info() {
+    sed -n "s/^$2=//p" "$SDIR/$1/info" 2>/dev/null | head -n 1
 }
-list() {
-    for id in $(ids); do
-        mark=''
-        if booted "$id"; then mark=' (booted)'; fi
-        printf '%4s  %s%s\n' "$id" "$(cat "$dir/$id.info" 2>/dev/null)" "$mark"
+
+# booted: the number of the snapshot this boot runs, or nothing.
+booted() {
+    sed -n 's/.*rootflags=[^ ]*subvol=\/\{0,1\}@snapshots\/\([0-9]*\)\/snapshot.*/\1/p' "$CMDLINE" 2>/dev/null
+}
+
+check_id() {
+    case $1 in '' | *[!0-9]*) die "not a snapshot number: '$1'" ;; esac
+    [ -d "$SDIR/$1/snapshot" ] || die "no snapshot $1 (see: snap list)"
+}
+
+# clean TEXT: TEXT as one line of plain characters (notes and menu titles).
+clean() {
+    printf '%s' "$1" | tr -c 'A-Za-z0-9 ._:,+=@/-' ' ' | tr -s ' ' | cut -c1-80 | sed 's/^ //; s/ $//'
+}
+
+# date_of N: snapshot N's date, readable.
+date_of() {
+    d=$(info "$1" date)
+    case $d in
+    '' | *[!0-9]*) echo "?" ;;
+    *) date -d "@$d" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "$d" ;;
+    esac
+}
+
+# root_uuid: the UUID of the root filesystem, from fstab.
+root_uuid() {
+    awk '$1 !~ /^#/ && $2 == "/" { sub(/^UUID=/, "", $1); print $1; exit }' "${ROOT%/}/etc/fstab" 2>/dev/null
+}
+
+# kept: the snapshots kept: the newest $KEEP and those of the last $DAYS days.
+kept() {
+    t=$(now)
+    ids | sort -rn | awk -v keep="$KEEP" -v t="$t" -v days="$DAYS" -v dir="$SDIR" '
+        {
+            d = ""
+            f = dir "/" $1 "/info"
+            while ((getline l < f) > 0) if (l ~ /^date=/) { d = substr(l, 6); break }
+            close(f)
+            if (NR <= keep || (d ~ /^[0-9]+$/ && t - d < days * 86400)) print $1
+        }' | sort -n
+}
+
+cmd_list() {
+    if [ -z "$(ids)" ]; then
+        echo "no snapshots"
+        return 0
+    fi
+    b=$(booted)
+    k=" $(kept | tr '\n' ' ') "
+    for n in $(ids); do
+        mark=
+        [ "$n" != "$b" ] || mark=" (running now)"
+        case $k in *" $n "*) ;; *) mark="$mark (deleted at the next prune)" ;; esac
+        printf '%4s  %s  %s%s\n' "$n" "$(date_of "$n")" "$(info "$n" note)" "$mark"
     done
 }
-del() {
-    exists "$1"
-    if booted "$1"; then die "snapshot $1 is the running system"; fi
-    btrfs subvolume delete "$dir/$1" >/dev/null
-    rm -f "$dir/$1.info"
-    echo "snapshot $1 deleted"
+
+# snapshot_fstab DIR: makes the snapshot's fstab boot it: its / line loses
+# the subvolume (the kernel's rootflags pick it) and gets noauto (/ is the
+# initramfs' overlay). The original is kept as etc/fstab.snap; rollback puts
+# it back.
+snapshot_fstab() {
+    f=$1/etc/fstab
+    [ -f "$f" ] || return 0
+    cp -p "$f" "$f.snap"
+    awk '$1 !~ /^#/ && $2 == "/" {
+            n = split($4, o, ","); s = "noauto"
+            for (i = 1; i <= n; i++) if (o[i] !~ /^subvol(id)?=/ && o[i] != "noauto") s = s "," o[i]
+            $4 = s
+        }
+        { print }' "$f.snap" >"$f"
 }
-# Delete the oldest snapshots until $keep are left.
-prune() {
-    excess=$(($(ids | wc -l) - keep))
-    for id in $(ids); do
-        [ "$excess" -gt 0 ] || break
-        if ! booted "$id"; then
-            del "$id"
-            excess=$((excess - 1))
+
+# new_dir: makes the folder of the next snapshot and prints its number.
+new_dir() {
+    last=$(ids | tail -n 1)
+    n=$((${last:-0} + 1))
+    mkdir "$SDIR/$n" || die "can't make $SDIR/$n"
+    echo "$n"
+}
+
+cmd_take() {
+    need_root
+    msg=$(clean "${1:-}")
+    b=$(booted)
+    [ -z "$b" ] || die "this boot runs snapshot $b, read-only: nothing to take (roll back to it first)"
+    [ -d "$SDIR" ] || die "$SDIR is missing (is subvolume @snapshots mounted?)"
+    n=$(new_dir)
+    if ! btrfs subvolume snapshot "$ROOT" "$SDIR/$n/snapshot" >/dev/null; then
+        rmdir -- "${SDIR:?}/${n:?}"
+        die "the snapshot could not be taken"
+    fi
+    snapshot_fstab "$SDIR/$n/snapshot"
+    btrfs property set -ts "$SDIR/$n/snapshot" ro true
+    printf 'date=%s\nnote=%s\n' "$(now)" "$msg" >"$SDIR/$n/info"
+    note "snapshot $n taken${msg:+: $msg}"
+    [ "${SNAP_PRUNE:-1}" = 0 ] || cmd_prune
+    [ "${SNAP_GRUB:-1}" = 0 ] || cmd_grub_update
+}
+
+cmd_prune() {
+    need_root
+    b=$(booted)
+    k=" $(kept | tr '\n' ' ') "
+    for n in $(ids); do
+        case $k in *" $n "*) continue ;; esac
+        [ "$n" != "$b" ] || continue
+        if ! btrfs subvolume delete "$SDIR/$n/snapshot" >/dev/null; then
+            echo "snap: snapshot $n could not be deleted" >&2
+            continue
+        fi
+        rm -f -- "${SDIR:?}/${n:?}/info"
+        rmdir -- "${SDIR:?}/${n:?}" 2>/dev/null || true
+        note "snapshot $n deleted"
+    done
+    old_roots
+}
+
+# with_top COMMAND...: runs COMMAND with $TOP set to the Btrfs top level (the
+# folder holding @ and @snapshots), mounted for it.
+with_top() {
+    if [ -n "${SNAP_TOP:-}" ]; then
+        TOP=$SNAP_TOP
+        "$@"
+        return
+    fi
+    u=$(root_uuid)
+    [ -n "$u" ] || die "no / line in ${ROOT%/}/etc/fstab"
+    dev=$(blkid -U "$u" 2>/dev/null || findfs "UUID=$u" 2>/dev/null) || die "no disk with UUID $u"
+    TOP=$(mktemp -d /run/snap.XXXXXX)
+    if ! mount -t btrfs -o subvolid=5 "$dev" "$TOP"; then
+        rmdir -- "${TOP:?}"
+        die "the Btrfs top level could not be mounted"
+    fi
+    rc=0
+    "$@" || rc=$?
+    umount "$TOP" && rmdir -- "${TOP:?}"
+    return "$rc"
+}
+
+# old_roots: deletes the systems a rollback set aside (@old-*), except the one
+# running now.
+old_roots() {
+    [ -n "${SNAP_TOP:-}" ] || [ -n "$(root_uuid)" ] || return 0
+    with_top _old_roots || true
+}
+_old_roots() {
+    running=$(btrfs subvolume show "$ROOT" 2>/dev/null | head -n 1)
+    for d in "$TOP"/@old-*; do
+        [ -d "$d" ] || continue
+        [ "${d##*/}" != "$running" ] || continue
+        if btrfs subvolume delete "$d" >/dev/null; then
+            note "deleted ${d##*/}, the system from before a rollback"
         fi
     done
 }
-update() {
-    free=$(df -Pm / | awk 'NR == 2 { print $4 }')
-    [ "$free" -ge "$min_free" ] ||
-        die "only $free MiB free, want $min_free (delete snapshots or @old-* subvolumes)"
-    new "before update"
-    # xbps must be current before it will upgrade anything else.
-    if ! { xbps-install -Su "$@" xbps && xbps-install -Su "$@"; }; then
-        die "update failed; to undo it: snap rollback $id"
-    fi
-    prune
+
+cmd_rollback() {
+    need_root
+    check_id "$1"
+    with_top _rollback "$1"
+    note "snapshot $1 is the system from the next boot; reboot when you are ready"
 }
-# Keep the current @ under another name and put a writable copy of <id> there.
-rollback() {
-    exists "$1"
-    dev=$(findmnt -nvo SOURCE "$dir")
-    top=$(mktemp -d /run/snap.XXXXXX)
-    mount -o subvolid=5 "$dev" "$top"
-    trap 'umount "$top" && rmdir "$top"' EXIT
-    old=@old-$(date +%Y%m%d-%H%M%S)
-    [ ! -e "$top/$old" ] || die "$old already exists, try again"
-    mv "$top/@" "$top/$old"
-    if ! btrfs subvolume snapshot "$top/@snapshots/$1" "$top/@" >/dev/null; then
-        mv "$top/$old" "$top/@"
-        die "rollback failed, nothing changed"
+_rollback() {
+    [ -d "$TOP/@" ] || die "no subvolume @ at the Btrfs top level"
+    # The system as it is now becomes a snapshot first, so nothing is lost.
+    if [ -z "$(booted)" ]; then
+        SNAP_PRUNE=0 SNAP_GRUB=0 cmd_take "before rollback to $1"
+    else
+        m=$(new_dir)
+        btrfs subvolume snapshot -r "$TOP/@" "$SDIR/$m/snapshot" >/dev/null ||
+            die "the system could not be saved as a snapshot; nothing changed"
+        printf 'date=%s\nnote=%s\n' "$(now)" "before rollback to $1" >"$SDIR/$m/info"
+        note "snapshot $m taken: the system before the rollback (roll back to it to undo)"
     fi
+    old=@old-$(now)
+    [ ! -e "$TOP/$old" ] || die "$TOP/$old exists already; try again"
+    mv "$TOP/@" "$TOP/$old"
+    if ! btrfs subvolume snapshot "$SDIR/$1/snapshot" "$TOP/@" >/dev/null; then
+        mv "$TOP/$old" "$TOP/@"
+        die "the rollback failed; nothing changed"
+    fi
+    if [ -f "$TOP/@/etc/fstab.snap" ]; then
+        mv "$TOP/@/etc/fstab.snap" "$TOP/@/etc/fstab"
+    fi
+    # The new system rewrites its GRUB menu at its first boot
+    # (/etc/local.d/snap.start): the menu it has lists the snapshots of then.
+    mkdir -p "$TOP/@/etc/snap"
+    : >"$TOP/@/etc/snap/grub-update"
     sync
-    echo "rolled back to snapshot $1; the previous system is kept as $old"
-    echo "rebooting"
-    reboot
 }
 
-cmd=${1:-}
+# grub_entry N UUID CMDLINE: one menu entry booting snapshot N read-only.
+grub_entry() {
+    s=@snapshots/$1/snapshot
+    k=
+    for f in "$SDIR/$1/snapshot"/boot/vmlinuz-*; do
+        if [ -f "$f" ]; then
+            k=${f##*/vmlinuz-}
+            break
+        fi
+    done
+    [ -n "$k" ] && [ -f "$SDIR/$1/snapshot/boot/initramfs-$k" ] || return 0
+    initrd=
+    for u in intel-ucode.img amd-ucode.img; do
+        [ ! -f "$SDIR/$1/snapshot/boot/$u" ] || initrd="$initrd /$s/boot/$u"
+    done
+    title=$(clean "Snapshot $1, $(date_of "$1"): $(info "$1" note)")
+    cat <<ENTRY
+	menuentry '$title' --class snapshot {
+		insmod part_gpt
+		insmod btrfs
+		search --no-floppy --fs-uuid --set=root $2
+		echo 'Snapshot $1, read-only: changes are lost at shutdown.'
+		linux /$s/boot/vmlinuz-$k root=UUID=$2 rootflags=subvol=$s rootfstype=btrfs overlaytmpfs=yes $3
+		initrd$initrd /$s/boot/initramfs-$k
+	}
+ENTRY
+}
+
+cmd_grub() {
+    u=$(root_uuid)
+    [ -n "$u" ] || return 0
+    line=
+    if [ -f "${ROOT%/}/etc/default/grub" ]; then
+        line=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT=["'\'']\{0,1\}\([^"'\'']*\).*/\1/p' \
+            "${ROOT%/}/etc/default/grub" | tail -n 1)
+    fi
+    entries=
+    for n in $(kept | sort -rn); do
+        entries=$entries$(grub_entry "$n" "$u" "$line")
+    done
+    [ -n "$entries" ] || return 0
+    echo "submenu 'Snapshots (read-only)' --class snapshot {"
+    printf '%s\n' "$entries"
+    echo "}"
+}
+
+cmd_grub_update() {
+    if [ -n "$(booted)" ]; then
+        note "this boot runs a snapshot: the GRUB menu is left as it is"
+        return 0
+    fi
+    if ! command -v grub-mkconfig >/dev/null 2>&1; then
+        note "grub-mkconfig is missing; the GRUB menu was not updated"
+        return 0
+    fi
+    if grub-mkconfig -o "$GRUB_CFG" >/dev/null 2>&1; then
+        note "GRUB menu updated"
+    else
+        echo "snap: the GRUB menu could not be updated (run: doas grub-mkconfig -o $GRUB_CFG)" >&2
+    fi
+}
+
+cmd=${1:-list}
 [ $# -eq 0 ] || shift
 case $cmd in
-new) need_root; new "$@" ;;
-list) list ;;
-del) need_root; [ $# -eq 1 ] || usage; del "$1" ;;
-update) need_root; [ "$keep" -ge 1 ] || die "SNAP_KEEP must be 1 or more"; update "$@" ;;
-rollback) need_root; [ $# -eq 1 ] || usage; rollback "$1" ;;
-*) usage ;;
+list) cmd_list ;;
+take)
+    [ $# -le 1 ] || die "usage: snap take [NOTE]"
+    cmd_take "${1:-}"
+    ;;
+rollback)
+    [ $# -eq 1 ] || die "usage: snap rollback N"
+    cmd_rollback "$1"
+    ;;
+prune) cmd_prune ;;
+grub) cmd_grub ;;
+grub-update)
+    need_root
+    cmd_grub_update
+    ;;
+help | -h | --help) sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+*) die "unknown command '$cmd' (see: snap help)" ;;
 esac

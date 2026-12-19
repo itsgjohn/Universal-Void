@@ -23,7 +23,7 @@ run wipefs -a "$disk"
 say "\$ sfdisk $disk (GPT: ${VOID_ESP_MIB:-512} MiB ESP, root with the rest)"
 printf '%s\n' 'label: gpt' \
 	"size=${VOID_ESP_MIB:-512}MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI\"" \
-	'type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="void"' |
+	'type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="root"' |
 	sfdisk --wipe always --wipe-partitions always "$disk"
 
 if command -v udevadm >/dev/null; then

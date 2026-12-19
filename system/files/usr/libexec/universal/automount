@@ -1,0 +1,293 @@
+#!/bin/sh
+# automount: mounts drives and phones under /media as they come, and unmounts
+# them when they go. Run as root by the automount service; POSIX sh.
+#
+# Drives: every partition (or whole disk) with a filesystem, internal or
+# removable, at /media/<label>, except the system's own: those in /etc/fstab,
+# the EFI and BIOS boot partitions, Windows' reserved and recovery partitions,
+# swap, encrypted and RAID members. FAT, exFAT and NTFS belong to the storage
+# group (read and write); Linux filesystems keep their own permissions.
+# iPhones (after "Trust" on the phone): ifuse. Android in file transfer mode:
+# go-mtpfs. Phones are readable by the storage group.
+#
+# Untested on real hardware. A missing tool skips that part.
+set -u
+
+MEDIA=${AUTOMOUNT_MEDIA:-/media}
+GROUP=storage
+LOCKS=/run/automount
+FSTAB=${AUTOMOUNT_FSTAB:-/etc/fstab}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+log() { echo "automount: $*"; }
+
+# safe_name TEXT: TEXT as a folder name (letters, digits, . _ -).
+safe_name() {
+	printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-' | sed 's/--*/-/g; s/^-//; s/-$//'
+}
+
+# mounted DIR: whether DIR is a mount point.
+mounted() {
+	awk -v d="$1" '$2 == d { found = 1 } END { exit !found }' /proc/self/mounts
+}
+
+# free_dir NAME: a folder under $MEDIA for NAME that nothing is mounted on
+# (NAME, else NAME-2, NAME-3, ...).
+free_dir() {
+	dir=$MEDIA/$1
+	n=1
+	while mounted "$dir"; do
+		n=$((n + 1))
+		dir=$MEDIA/$1-$n
+	done
+	echo "$dir"
+}
+
+# gid: the storage group's number.
+gid() {
+	awk -F: -v g="$GROUP" '$1 == g { print $3 }' /etc/group
+}
+
+# in_fstab DEV UUID: whether /etc/fstab names the device or its UUID.
+in_fstab() {
+	[ -r "$FSTAB" ] || return 1
+	awk -v d="$1" -v u="UUID=$2" '
+		$1 ~ /^#/ { next }
+		$1 == d || (u != "UUID=" && $1 == u) { found = 1 }
+		END { exit !found }
+	' "$FSTAB"
+}
+
+# own_type TYPE: whether a partition type (GPT GUID or MBR number) is one a
+# system keeps for itself: EFI, BIOS boot, Windows reserved or recovery.
+own_type() {
+	case $(printf '%s' "$1" | tr 'A-F' 'a-f') in
+	c12a7328-f81f-11d2-ba4b-00a0c93ec93b | 21686148-6449-6e6f-744e-656564454649 | \
+		e3c9e316-0b5c-4db8-817d-f92df00215ae | de94bba4-06d1-4d40-a16a-bfd50179d6ac | \
+		0xef | 0x27) return 0 ;;
+	esac
+	return 1
+}
+
+# wanted: whether the block device in the current event ($DEVNAME, $ID_FS_*,
+# $ID_PART_ENTRY_TYPE) is one to mount.
+wanted() {
+	[ "${ID_FS_USAGE:-}" = filesystem ] || return 1
+	[ "${UDISKS_IGNORE:-0}" != 1 ] || return 1
+	case ${DEVNAME:-} in
+	/dev/loop* | /dev/ram* | /dev/zram* | /dev/sr* | /dev/fd* | '') return 1 ;;
+	esac
+	case ${ID_FS_TYPE:-} in
+	swap | crypto_LUKS | LVM2_member | linux_raid_member | iso9660 | udf | '') return 1 ;;
+	esac
+	in_fstab "$DEVNAME" "${ID_FS_UUID:-}" && return 1
+	own_type "${ID_PART_ENTRY_TYPE:-}" && return 1
+	[ -z "$(findmnt -rno TARGET -S "$DEVNAME" 2>/dev/null)" ] || return 1
+	return 0
+}
+
+# options FSTYPE: the mount type and options, "TYPE OPTIONS".
+options() {
+	g=$(gid)
+	own="uid=0,gid=${g:-0},umask=0002"
+	case $1 in
+	vfat) echo "vfat nosuid,nodev,$own,shortname=mixed,utf8" ;;
+	exfat) echo "exfat nosuid,nodev,$own" ;;
+	ntfs)
+		if grep -qw ntfs3 /proc/filesystems || modprobe ntfs3 2>/dev/null; then
+			echo "ntfs3 nosuid,nodev,$own,windows_names"
+		else
+			echo "ntfs-3g nosuid,nodev,$own"
+		fi
+		;;
+	*) echo "$1 nosuid,nodev" ;;
+	esac
+}
+
+# mount_block: mounts the block device of the current event.
+mount_block() {
+	wanted || return 0
+	name=$(safe_name "${ID_FS_LABEL:-}")
+	[ -n "$name" ] || name=$(safe_name "${DEVNAME##*/}")
+	dir=$(free_dir "$name")
+	# shellcheck disable=SC2046 # "TYPE OPTIONS", split on purpose
+	set -- $(options "$ID_FS_TYPE")
+	mkdir -p "$dir" || return 0
+	if mount -t "$1" -o "$2" "$DEVNAME" "$dir"; then
+		chgrp "$GROUP" "$dir" 2>/dev/null
+		log "mounted $DEVNAME ($ID_FS_TYPE) at $dir"
+	else
+		rmdir "$dir" 2>/dev/null
+		log "could not mount $DEVNAME ($ID_FS_TYPE)"
+	fi
+}
+
+# unmount_block: unmounts what of the removed device is mounted under $MEDIA.
+unmount_block() {
+	[ -n "${DEVNAME:-}" ] || return 0
+	awk -v d="$DEVNAME" -v m="$MEDIA/" '$1 == d && index($2, m) == 1 { print $2 }' /proc/self/mounts |
+		while IFS= read -r dir; do
+			umount -l "$dir" && rmdir "$dir" 2>/dev/null
+			log "unmounted $dir ($DEVNAME was removed)"
+		done
+}
+
+# fuse_unmount DIR: unmounts a FUSE mount, even a dead one.
+fuse_unmount() {
+	fusermount3 -uz "$1" 2>/dev/null || umount -l "$1" 2>/dev/null
+}
+
+# fuse_opts: options for a phone's FUSE mount: everyone may go through it,
+# and the storage group may read and write what the phone allows.
+fuse_opts() {
+	g=$(gid)
+	echo "allow_other,default_permissions,uid=0,gid=${g:-0},umask=0002"
+}
+
+# mount_iphones: every connected iPhone or iPad that trusts this computer (it
+# asks once, on its screen; plug it in again after tapping Trust).
+mount_iphones() {
+	have idevice_id && have ifuse || return 0
+	if have usbmuxd && ! pgrep -x usbmuxd >/dev/null 2>&1; then
+		usbmuxd -U usbmux 2>/dev/null || usbmuxd
+		sleep 1
+	fi
+	for udid in $(idevice_id -l 2>/dev/null); do
+		case $udid in *[!A-Za-z0-9-]*) continue ;; esac
+		if have idevicepair && ! idevicepair -u "$udid" validate >/dev/null 2>&1; then
+			if ! idevicepair -u "$udid" pair >/dev/null 2>&1; then
+				log "iPhone $udid: tap Trust on it, then plug it in again"
+				continue
+			fi
+		fi
+		awk -v u="$udid" '$1 == "ifuse" && index($2, u) { found = 1 } END { exit !found }' /proc/self/mounts &&
+			continue
+		name=$(ideviceinfo -u "$udid" -k DeviceName 2>/dev/null)
+		dir=$(free_dir "$(safe_name "${name:-iPhone}")-$(printf '%.6s' "$udid")")
+		mkdir -p "$dir" || continue
+		if ifuse -u "$udid" -o "$(fuse_opts),fsname=ifuse-$udid" "$dir"; then
+			log "mounted iPhone $udid at $dir"
+		else
+			rmdir "$dir" 2>/dev/null
+		fi
+	done
+}
+
+# is_mtp SYSPATH: whether a USB device offers an MTP or PTP interface
+# (class 6, subclass 1, protocol 1; or an interface named MTP).
+is_mtp() {
+	for i in "$1":*; do
+		[ -d "$i" ] || continue
+		c=$(cat "$i/bInterfaceClass" 2>/dev/null)
+		s=$(cat "$i/bInterfaceSubClass" 2>/dev/null)
+		p=$(cat "$i/bInterfaceProtocol" 2>/dev/null)
+		[ "$c$s$p" = 060101 ] && return 0
+		grep -qs MTP "$i/interface" && return 0
+	done
+	return 1
+}
+
+# mount_android: the Android phone of the current USB event, in file
+# transfer mode, with go-mtpfs (which runs until the phone goes).
+mount_android() {
+	have go-mtpfs || return 0
+	is_mtp "/sys${DEVPATH:-/none}" || return 0
+	serial=$(safe_name "${ID_SERIAL_SHORT:-}")
+	model=$(safe_name "${ID_MODEL:-Phone}")
+	dir=$(free_dir "${model:-Phone}")
+	mkdir -p "$dir" || return 0
+	sleep 2
+	go-mtpfs -allow-other=true ${serial:+-dev "$serial"} "$dir" >/dev/null 2>&1 &
+	sleep 3
+	if mounted "$dir"; then
+		chgrp "$GROUP" "$dir" 2>/dev/null
+		log "mounted Android phone ${serial:-?} at $dir"
+	else
+		rmdir "$dir" 2>/dev/null
+		log "Android phone ${serial:-?}: unlock it and choose File transfer in its USB settings"
+	fi
+}
+
+# unmount_gone: unmounts the phones that were unplugged (their folder no
+# longer answers).
+unmount_gone() {
+	awk -v m="$MEDIA/" 'index($2, m) == 1 && $3 ~ /^fuse/ { print $2 }' /proc/self/mounts |
+		while IFS= read -r dir; do
+			ls "$dir" >/dev/null 2>&1 && continue
+			fuse_unmount "$dir"
+			rmdir "$dir" 2>/dev/null
+			log "unmounted $dir"
+		done
+}
+
+# handle: acts on one event, whose properties are set as variables.
+handle() {
+	case ${SUBSYSTEM:-}:${ACTION:-} in
+	block:add | block:change) mount_block ;;
+	block:remove) unmount_block ;;
+	usb:add)
+		[ "${DEVTYPE:-}" = usb_device ] || return 0
+		if [ "${ID_VENDOR_ID:-}" = 05ac ]; then
+			sleep 2
+			mount_iphones
+		else
+			mount_android
+		fi
+		;;
+	usb:remove) unmount_gone ;;
+	esac
+}
+
+# event_loop: reads `udevadm monitor --property` (or `udevadm info` blocks):
+# KEY=VALUE lines, a blank line after each event. Each event is handled in a
+# subshell in the background, so a phone waiting for Trust blocks nothing.
+# Only the properties used here are taken; their values (a disk's label, for
+# one) are data and only ever pass through safe_name.
+event_loop() {
+	props=
+	while IFS= read -r line; do
+		case $line in
+		'')
+			[ -z "$props" ] || (
+				while IFS='=' read -r k v; do
+					case $k in
+					ACTION | SUBSYSTEM | DEVNAME | DEVTYPE | DEVPATH | UDISKS_IGNORE | \
+						ID_FS_USAGE | ID_FS_TYPE | ID_FS_UUID | ID_FS_LABEL | ID_PART_ENTRY_TYPE | \
+						ID_VENDOR_ID | ID_SERIAL_SHORT | ID_MODEL) export "$k=$v" ;;
+					esac
+				done <<EOF
+$props
+EOF
+				handle
+			) &
+			props=
+			;;
+		[A-Z_]*=*) props="$props${props:+
+}$line" ;;
+		esac
+	done
+}
+
+# present: what is plugged in already, as "add" events.
+present() {
+	for dev in /sys/class/block/* /sys/bus/usb/devices/*; do
+		case ${dev##*/} in *:*) continue ;; esac
+		echo ACTION=add
+		udevadm info --query=property --path="$dev" 2>/dev/null
+		echo
+	done
+}
+
+main() {
+	have udevadm || {
+		log "udevadm is missing; nothing to do"
+		exit 0
+	}
+	mkdir -p "$LOCKS" "$MEDIA"
+	trap 'kill 0' TERM INT HUP
+	present | event_loop
+	udevadm monitor --udev --property --subsystem-match=block --subsystem-match=usb/usb_device |
+		event_loop
+}
+
+[ "${AUTOMOUNT_LIB:-}" = 1 ] || main "$@"

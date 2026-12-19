@@ -1,8 +1,8 @@
 #!/bin/sh
 # Tests the functions in backend/lib.sh, that preflight refuses bad input
-# before touching anything, firmware matching and firmware-prune on a fake
-# sysfs and firmware tree, and that dev/fake-backend names the same stages as
-# the real hooks. Scratch files only; no disk is ever touched.
+# before touching anything, automount's rules on fake udev events, load-image's
+# argument checks, and that dev/fake-backend names the same stages as the real
+# hooks. Scratch files only; no disk is ever touched.
 #   sh dev/test-backend.sh          uses sh
 #   SH=dash sh dev/test-backend.sh  uses another shell
 set -eu
@@ -141,10 +141,10 @@ is "swap: a number" 16
 run swap_gib 'VOID_SWAP_GIB=8; reboot'
 is "swap: junk counts as none" 0
 run subvolumes
-is "subvolumes: without swap" '@ /' '@home /home' '@snapshots /.snapshots' '@log /var/log' '@cache /var/cache/xbps'
+is "subvolumes: without swap" '@ /' '@home /home' '@snapshots /.snapshots' '@log /var/log' '@cache /var/cache'
 run subvolumes VOID_SWAP_GIB=4
 is "subvolumes: a swapfile adds @swap" '@ /' '@home /home' '@snapshots /.snapshots' '@log /var/log' \
-	'@cache /var/cache/xbps' '@swap /swap'
+	'@cache /var/cache' '@swap /swap'
 opts=noatime,compress=zstd:1
 run fstab_lines VOID_SWAP_GIB=4 -- ROOT ESP
 is "fstab: subvolumes, ESP, swapfile, tmpfs" \
@@ -153,7 +153,7 @@ is "fstab: subvolumes, ESP, swapfile, tmpfs" \
 	"UUID=ROOT /home btrfs subvol=/@home,$opts 0 0" \
 	"UUID=ROOT /.snapshots btrfs subvol=/@snapshots,$opts 0 0" \
 	"UUID=ROOT /var/log btrfs subvol=/@log,$opts 0 0" \
-	"UUID=ROOT /var/cache/xbps btrfs subvol=/@cache,$opts 0 0" \
+	"UUID=ROOT /var/cache btrfs subvol=/@cache,$opts 0 0" \
 	"UUID=ROOT /swap btrfs subvol=/@swap,$opts 0 0" \
 	'UUID=ESP /boot/efi vfat defaults,umask=0077 0 2' \
 	'/swap/swapfile none swap defaults 0 0' \
@@ -175,37 +175,69 @@ is "check_value: a layout list passes"
 run check_value -- 'us;rm'
 refused "check_value: shell characters are refused" 'bad value'
 
-locales=$tmp/libc-locales
-printf '%s\n' '#de_DE.UTF-8 UTF-8' '#de_DE ISO-8859-1' '#en_US.UTF-8 UTF-8' '#fr_FR.UTF-8 UTF-8' >"$locales"
-run enable_locales VOID_LOCALE=de_DE.UTF-8 -- "$locales"
-same "locales: the chosen one and the rescue one" "$locales" \
-	'de_DE.UTF-8 UTF-8' '#de_DE ISO-8859-1' 'en_US.UTF-8 UTF-8' '#fr_FR.UTF-8 UTF-8'
-run enable_locales VOID_LOCALE=xx_XX.UTF-8 -- "$locales"
-refused "locales: an unknown locale is refused" 'unknown locale: xx_XX.UTF-8'
+run lang_profile VOID_LOCALE=de_DE.UTF-8
+is "lang: the chosen language" '# Written by the installer: the system language.' \
+	'export LANG=de_DE.UTF-8' 'export LC_COLLATE=C'
+run lang_profile 'VOID_LOCALE=de;rm'
+refused "lang: a bad locale is refused" 'bad locale name'
+run xkb_profile VOID_XKB_LAYOUT=de,us 'VOID_XKB_VARIANT=,' VOID_XKB_OPTIONS=grp:win_space_toggle
+is "xkb: layouts, variants and options" \
+	'# Written by the installer: the desktop keyboard layouts and switch key.' \
+	'export XKB_DEFAULT_LAYOUT=de,us' 'export XKB_DEFAULT_VARIANT=,' 'export XKB_DEFAULT_OPTIONS=grp:win_space_toggle'
+run xkb_profile
+is "xkb: us and nothing else by default" \
+	'# Written by the installer: the desktop keyboard layouts and switch key.' 'export XKB_DEFAULT_LAYOUT=us'
+# shellcheck disable=SC2016 # a literal $(x), refused unexpanded
+run xkb_profile 'VOID_XKB_LAYOUT=us$(x)'
+refused "xkb: shell characters are refused" 'bad value'
 
-mango=$tmp/config.conf
-printf '%s\n' 'xkb_rules_layout=us' 'xkb_rules_variant=intl' 'bind=SUPER,d,spawn,rofi -show drun' >"$mango"
-run mango_keyboard VOID_XKB_LAYOUT=de,us 'VOID_XKB_VARIANT=,' VOID_XKB_OPTIONS=grp:win_space_toggle -- "$mango"
-same "mango: layouts set, options added" "$mango" 'xkb_rules_layout=de,us' 'xkb_rules_variant=,' \
-	'bind=SUPER,d,spawn,rofi -show drun' 'xkb_rules_options=grp:win_space_toggle'
-run mango_keyboard VOID_XKB_LAYOUT=fr -- "$mango"
-same "mango: empty settings are removed" "$mango" 'xkb_rules_layout=fr' 'bind=SUPER,d,spawn,rofi -show drun'
-run mango_launcher -- "$mango"
-same "mango: the launcher key opens Noctalia" "$mango" 'xkb_rules_layout=fr' \
-	'bind=SUPER,d,spawn,noctalia msg panel-toggle launcher'
+run apk_repositories -- 3.25
+is "apk: main, community and tagged testing" \
+	https://dl-cdn.alpinelinux.org/alpine/v3.25/main https://dl-cdn.alpinelinux.org/alpine/v3.25/community \
+	'@testing https://dl-cdn.alpinelinux.org/alpine/edge/testing'
 
-printf '%s\n' 'bind=Alt,Return,spawn,foot' 'bind=alt+shift,Return,dwindle_toggle_split_direction' >"$mango"
-run mango_terminal -- "$mango"
-same "mango: the terminal key opens the chooser" "$mango" 'bind=Alt,Return,spawn,foot -e void-term' \
-	'bind=alt+shift,Return,dwindle_toggle_split_direction' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose'
-run mango_terminal -- "$mango"
-same "mango: the chooser keys are set once" "$mango" 'bind=Alt,Return,spawn,foot -e void-term' \
-	'bind=alt+shift,Return,dwindle_toggle_split_direction' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose'
+# Every service in runlevels is one the package list brings or one in
+# system/files/etc/init.d, and each is listed once.
+run runlevels
+dups=$(printf '%s\n' "$out" | awk '{ print $1 }' | sort | uniq -d)
+if [ "$status" -eq 0 ] && [ -z "$dups" ]; then ok; else bad "runlevels: repeated services: $dups $err"; fi
+for sv in zram media automount; do
+	if [ -x "$root/../system/files/etc/init.d/$sv" ] || [ -f "$root/../system/files/etc/init.d/$sv" ]; then ok; else
+		bad "runlevels: $sv has no init script under system/files/etc/init.d"
+	fi
+done
+bad_levels=$(printf '%s\n' "$out" | awk '$2 !~ /^(sysinit|boot|default|shutdown)$/')
+if [ -z "$bad_levels" ]; then ok; else bad "runlevels: unknown runlevels: $bad_levels"; fi
+
+run grub_cmdline
+is "grub: modules, root type, quiet" 'modules=sd-mod,usb-storage,btrfs,nvme rootfstype=btrfs quiet'
+run grub_cmdline VOID_SERIAL_CONSOLE=1
+is "grub: a serial console adds ttyS0" \
+	'modules=sd-mod,usb-storage,btrfs,nvme rootfstype=btrfs quiet console=tty0 console=ttyS0,115200n8'
+
+mods=$tmp/modules
+printf '%s\n' af_packet >"$mods"
+run add_modules -- "$mods" fuse zram fuse af_packet
+same "modules: each listed once" "$mods" af_packet fuse zram
+shells=$tmp/shells
+printf '%s\n' /bin/sh >"$shells"
+run add_shell -- "$shells" /bin/ash
+run add_shell -- "$shells" /bin/ash
+same "shells: added once" "$shells" /bin/sh /bin/ash
+
+mkdir -p "$tmp/sub/etc"
+printf '%s\n' 'old:100000:65536' 'big:300000:65536' >"$tmp/sub/etc/subuid"
+run add_subids -- "$tmp/sub" g
+run add_subids -- "$tmp/sub" g
+same "subuid: a new range after the last, once" "$tmp/sub/etc/subuid" 'old:100000:65536' 'big:300000:65536' 'g:365536:65536'
+same "subgid: a missing file starts at 100000" "$tmp/sub/etc/subgid" 'g:100000:65536'
 
 # ── accounts ──
 
 run groups_for -- admin devices,audio
-is "groups: an administrator" wheel,video,input,storage,optical,plugdev,network,audio
+is "groups: an administrator" wheel,boxes,video,input,seat,storage,cdrom,netdev,audio
+run groups_for -- standard virtualization
+is "groups: virtualization adds kvm" kvm
 run groups_for -- standard containers
 is "groups: containers adds no group"
 run groups_for -- standard root
@@ -288,323 +320,84 @@ else
 	bad "preflight: no guard against a non-FAT ESP without format"
 fi
 
-# ── firmware matching and firmware-prune (system/files) ──
+# ── automount (system/files) decides what to mount from udev's properties ──
 
-sysfiles=$root/../system/files
-fwlib=$sysfiles/usr/lib/void/firmware.sh
-fwprune=$sysfiles/usr/bin/firmware-prune
-# fwfixture SUFFIX KVER: set the paths of fake system "fwroot<SUFFIX>" and create its base dirs.
-fwfixture() {
-	fwroot=$tmp/fwroot$1
-	fwsys=$tmp/fwsys$1
-	kmod=$fwroot/usr/lib/modules/$2
-	fwd=$fwroot/usr/lib/firmware
-	fwconf=$fwroot/etc/xbps.d/90-firmware-prune.conf
-	fwdb=$tmp/fwdb$1
-	mkdir -p "$kmod" "$fwd"
-}
-fwfixture "" 6.1.0_1
-mkdir -p "$fwd/amdgpu" "$fwd/nvidia/tu102" "$fwd/amd-ucode" "$fwd/cirrus" "$fwd/shared" \
-	"$fwd/intel" "$fwd/dual" "$fwd/radeon" "$fwsys/bus/pci/devices/0000:00:00.0" \
-	"$fwsys/bus/pci/devices/0000:00:14.3" "$fwsys/bus/usb/devices/1-1:1.0"
-cat >"$kmod/modules.alias" <<'EOF'
-# Aliases extracted from modules themselves.
-alias pci:v00001002d00007340sv*sd*bc*sc*i* amdgpu
-alias pci:v000010DEd*sv*sd*bc03sc*i* nouveau
-alias pci:v00008086d0000272[34]sv*sd*bc*sc*i* iwlwifi
-alias usb:v0E8Dp7601d*dc*dsc*dp*ic*isc*ip*in* mt7601u
-alias pci:v000010ECd0000B723sv*sd*bc*sc*i* dualbus
-alias usb:v0BDApB723d*dc*dsc*dp*ic*isc*ip*in* dualbus
-alias acpi*:CSC3551:* snd_hda_scodec_cs35l41
-EOF
-printf '%s:\n' kernel/drivers/gpu/drm/amd/amdgpu/amdgpu.ko.zst kernel/drivers/gpu/drm/nouveau/nouveau.ko.zst \
-	kernel/drivers/net/wireless/intel/iwlwifi/iwlwifi.ko.zst kernel/drivers/net/wireless/mediatek/mt7601u/mt7601u.ko.zst \
-	kernel/drivers/net/dualbus.ko.zst kernel/sound/pci/hda/snd-hda-scodec-cs35l41.ko.zst \
-	kernel/drivers/bluetooth/btintel.ko.zst >"$kmod/modules.dep"
-# modinfo stub: modinfo -b ROOT -k VER -F firmware MODULE... reads $FWDB.
-cat >"$tmp/modinfo" <<'EOF'
-#!/bin/sh
-shift 6
-for m; do awk -v m="$m" '$1 == m { print $2 }' "$FWDB"; done
-EOF
-cat >"$tmp/fwdb" <<'EOF'
-amdgpu amdgpu/navi10_sos.bin
-amdgpu amdgpu/gc_*.bin
-nouveau nvidia/tu104/gsp.bin
-nouveau shared/common.bin
-iwlwifi shared/common.bin
-iwlwifi iwlwifi-cc-a0-77.ucode
-dualbus dual/fw.bin
-mt7601u mt7601u.bin
-snd_hda_scodec_cs35l41 cirrus/cs35l41.bin
-btintel intel/ibt-1.sfi
-EOF
-# xbps stubs: the query lists one firmware package; the install logs its
-# arguments and unpacks it again (minus what the configuration names).
-cat >"$tmp/xbps-query" <<'EOF'
-#!/bin/sh
-echo 'ii linux-firmware-amd-20260810_1 AMD firmware'
-EOF
-cat >"$tmp/xbps-install" <<'EOF'
-#!/bin/sh
-echo "$*" >"$FWLOG"
-for f in amdgpu/navi10_sos.bin.zst amdgpu/gc_11_0_0_pfp.bin.xz; do
-	grep -qxF "noextract=/usr/lib/firmware/$f" "$FWCONF" 2>/dev/null || : >"$FWD/$f"
-done
-EOF
-chmod +x "$tmp/modinfo" "$tmp/xbps-query" "$tmp/xbps-install"
-echo pci:v00008086d00009A14sv00001D72sd00002125bc06sc00i00 >"$fwsys/bus/pci/devices/0000:00:00.0/modalias"
-echo pci:v00008086d00002723sv00008086sd00000084bc02sc80i00 >"$fwsys/bus/pci/devices/0000:00:14.3/modalias"
-echo usb:v0E8Dp7601d0000dc00dsc00dp00icFFiscFFipFFin00 >"$fwsys/bus/usb/devices/1-1:1.0/modalias"
-for f in amdgpu/navi10_sos.bin.zst amdgpu/gc_11_0_0_pfp.bin.xz amdgpu/unclaimed.bin nvidia/tu102/gsp.bin \
-	shared/common.bin iwlwifi-cc-a0-77.ucode dual/fw.bin mt7601u.bin cirrus/cs35l41.bin intel/ibt-1.sfi \
-	amd-ucode/microcode_amd.bin; do
-	echo "$f" >"$fwd/$f"
-done
-ln -s tu102 "$fwd/nvidia/tu104"
-ln -s ../amdgpu/navi10_sos.bin.zst "$fwd/radeon/alias.bin.zst"
-ln -s iwlwifi-cc-a0-77.ucode "$fwd/iwlwifi-alias.ucode"
-
-fwenv() {
-	env FW_SYSFS="$fwsys" FW_MODINFO="$tmp/modinfo" FWDB="$fwdb" FW_XBPS_QUERY="$tmp/xbps-query" \
-		FW_XBPS_INSTALL="$tmp/xbps-install" FWLOG="$tmp/xbps.log" FWCONF="$fwconf" FWD="$fwd" "$@"
-}
-# fwlib_run <function> <argument>...: a firmware.sh function. Sets $out, $status.
-fwlib_run() {
+am=$root/../system/files/usr/libexec/universal/automount
+fstab=$tmp/am-fstab
+printf '%s\n' '# root' 'UUID=ROOTUUID / btrfs defaults 0 0' '/dev/sdz9 /data ext4 defaults 0 2' >"$fstab"
+# amrun VAR=value... -- <function> [argument...]: calls an automount function
+# with the event's properties, findmnt stubbed to find nothing mounted.
+mkdir -p "$tmp/stub"
+printf '%s\n' '#!/bin/sh' 'exit 0' >"$tmp/stub/findmnt"
+chmod +x "$tmp/stub/findmnt"
+amrun() {
 	status=0
-	# shellcheck disable=SC2016 # expanded by the inner shell
-	out=$(fwenv "$SH" -c '. "$1"; shift; "$@"' test "$fwlib" "$@" 2>"$tmp/err") || status=$?
-	err=$(cat "$tmp/err")
+	out=$(env -i PATH="$tmp/stub:$PATH" AUTOMOUNT_LIB=1 AUTOMOUNT_FSTAB="$fstab" "$@" 2>&1) || status=$?
 }
-# fwprune_run <argument>...: firmware-prune -r $fwroot. Sets $out, $status.
-fwprune_run() {
-	status=0
-	out=$(fwenv "$SH" "$fwprune" -r "$fwroot" "$@" 2>&1) || status=$?
-	err=$out
-}
-fwlist() { (cd "$fwd" && find . | sort); }
-
-fwlib_run fw_kernels "$fwroot"
-is "firmware: kernels found" 6.1.0_1
-fwlib_run fw_modaliases
-is "firmware: present modaliases" pci:v00008086d00002723sv00008086sd00000084bc02sc80i00 \
-	pci:v00008086d00009A14sv00001D72sd00002125bc06sc00i00 usb:v0E8Dp7601d0000dc00dsc00dp00icFFiscFFipFFin00
-printf '%s\n' pci:v00008086d00002723sv00008086sd00000084bc02sc80i00 \
-	usb:v0E8Dp7601d0000dc00dsc00dp00icFFiscFFipFFin00 >"$tmp/devs"
-fwlib_run fw_match "$fwroot" 6.1.0_1 <"$tmp/devs"
-is "firmware: present devices match their modules (globs, [34])" iwlwifi mt7601u
-printf '%s\n' 'a[1]*.bin' >"$tmp/odd"
-printf 'f\ta[1]*.bin\n' >"$tmp/odd.tree"
-fwlib_run fw_pattern "$tmp/odd.tree" <"$tmp/odd"
-is "firmware: noextract patterns escape fnmatch characters" 'noextract=/usr/lib/firmware/a\[1\]\*.bin'
-printf '%s\n' "$out" >"$tmp/odd.conf"
-fwlib_run fw_gone "$tmp/odd.conf"
-is "firmware: noextract patterns read back" "$(printf 'g\ta[1]*.bin')"
-
-# fw_prune_plan: the lists firmware-prune acts on, before it changes anything.
-mkdir -p "$tmp/plan1"
-fwlib_run fw_prune_plan "$fwroot" "$tmp/plan1"
-is "fw_prune_plan: succeeds and prints nothing"
-is_list() { # is_list NAME FILE LINE...: the file's lines are exactly these
-	name=$1 f=$2
+# shellcheck disable=SC2016 # expanded by the inner shell
+amcall='. "$1"; shift; "$@"'
+wanted_is() {
+	want=$1
+	name=$2
 	shift 2
-	status=0
-	out=$(cat "$f")
-	is "$name" "$@"
+	amrun "$@" "$SH" -c "$amcall" sh "$am" wanted
+	if [ "$want" = yes ] && [ "$status" -eq 0 ]; then ok
+	elif [ "$want" = no ] && [ "$status" -ne 0 ]; then ok
+	else bad "automount: $name (want $want, status $status): $out"; fi
 }
-is_list "fw_prune_plan: delete" "$tmp/plan1/delete" amdgpu/gc_11_0_0_pfp.bin.xz amdgpu/navi10_sos.bin.zst \
-	nvidia/tu102/gsp.bin nvidia/tu104 radeon/alias.bin.zst
-is_list "fw_prune_plan: restore is empty" "$tmp/plan1/restore"
-is_list "fw_prune_plan: keep" "$tmp/plan1/keep" cirrus/cs35l41.bin dual/fw.bin intel/ibt-1.sfi \
-	iwlwifi-cc-a0-77.ucode mt7601u.bin shared/common.bin
-is_list "fw_prune_plan: patterns" "$tmp/plan1/patterns" \
-	noextract=/usr/lib/firmware/amdgpu/gc_11_0_0_pfp.bin.xz noextract=/usr/lib/firmware/amdgpu/navi10_sos.bin.zst \
-	noextract=/usr/lib/firmware/nvidia/tu102/gsp.bin noextract=/usr/lib/firmware/nvidia/tu104 \
-	"$(printf '#link\tnvidia/tu104\tnvidia/tu102')" noextract=/usr/lib/firmware/radeon/alias.bin.zst \
-	"$(printf '#link\tradeon/alias.bin.zst\tamdgpu/navi10_sos.bin.zst')"
-before=$(fwlist)
-fwprune_run -n
-is "firmware-prune -n: the summary" "firmware-prune: would prune 5 files (0.0 MiB), kept 9"
-if [ "$(fwlist)" = "$before" ] && [ ! -e "$fwconf" ]; then ok; else bad "firmware-prune -n changed something"; fi
-
-fwprune_run
-is "firmware-prune: the summary" "firmware-prune: pruned 5 files (0.0 MiB), kept 9"
-gone=
-for f in amdgpu/navi10_sos.bin.zst amdgpu/gc_11_0_0_pfp.bin.xz nvidia radeon; do
-	[ ! -e "$fwd/$f" ] && [ ! -L "$fwd/$f" ] || gone="$gone $f"
-done
-if [ -z "$gone" ]; then ok; else bad "firmware-prune: absent-PCI firmware (compressed, glob, via a link) still there:$gone"; fi
-kept=
-for f in iwlwifi-cc-a0-77.ucode iwlwifi-alias.ucode shared/common.bin dual/fw.bin mt7601u.bin cirrus/cs35l41.bin \
-	intel/ibt-1.sfi amd-ucode/microcode_amd.bin amdgpu/unclaimed.bin; do
-	[ -e "$fwd/$f" ] || kept="$kept $f"
-done
-if [ -z "$kept" ]; then ok; else bad "firmware-prune: kept firmware (present, USB, non-PCI, unclaimed) is missing:$kept"; fi
-if [ "$(grep -c '^noextract=' "$fwconf")" = 5 ] && grep -q '^# Written by firmware-prune' "$fwconf" &&
-	grep -qxF 'noextract=/usr/lib/firmware/nvidia/tu102/gsp.bin' "$fwconf"; then
-	ok
-else
-	bad "firmware-prune: the xbps configuration: $(cat "$fwconf")"
-fi
-
-fwprune_run
-is "firmware-prune: a second run prunes nothing" "firmware-prune: pruned 0 files (0.0 MiB), kept 9"
-if [ "$(grep -c '^noextract=' "$fwconf")" = 5 ]; then ok; else bad "firmware-prune: a second run lost patterns"; fi
-
-# A hardware change: an AMD GPU appears. Its firmware comes back.
-mkdir -p "$fwsys/bus/pci/devices/0000:03:00.0"
-echo pci:v00001002d00007340sv00001002sd00000B0Cbc03sc00i00 >"$fwsys/bus/pci/devices/0000:03:00.0/modalias"
-fwprune_run -n
-is "firmware-prune -n: a new device's firmware would be restored" \
-	"firmware-prune: would restore 3 files pruned before (reinstalls the linux-firmware packages)" \
-	"firmware-prune: would prune 0 files (0.0 MiB), kept 9"
-fwprune_run
-case $out in
-*'pruned 0 files (0.0 MiB), kept 11') ok ;;
-*) bad "firmware-prune: the summary after a restore: $out" ;;
-esac
-if [ "$status" -eq 0 ] && [ -e "$fwd/amdgpu/navi10_sos.bin.zst" ] && [ -e "$fwd/amdgpu/gc_11_0_0_pfp.bin.xz" ] &&
-	[ "$(cat "$tmp/xbps.log")" = "-r $fwroot -fy linux-firmware-amd" ] &&
-	[ "$(grep -c '^noextract=' "$fwconf")" = 2 ]; then
-	ok
-else
-	bad "firmware-prune: restoring after a hardware change: $out"
-fi
-
-rm -f "$tmp/xbps.log"
-fwprune_run --all
-if [ "$status" -eq 0 ] && [ ! -e "$fwconf" ] && [ "$(cat "$tmp/xbps.log")" = "-r $fwroot -fy linux-firmware-amd" ]; then
-	ok
-else
-	bad "firmware-prune --all: $out"
-fi
-
-# WHENCE attribution, on a second fake system: undeclared firmware of absent
-# PCI-only drivers goes; USB helpers, mixed-bus drivers, present devices and
-# files of no module stay.
-fwfixture 2 6.2.0_1
-whence=$fwroot/usr/share/licenses/linux-firmware/WHENCE
-mkdir -p "$fwd/ath11k/WCN6855/hw2.0" "$fwd/intel" "$fwd/mix" "$fwd/mellanox" "$fwd/qcom" \
-	"$fwd/amd-ucode" "$fwsys/bus/pci/devices/0000:00:00.0" "${whence%/*}"
-cat >"$kmod/modules.alias" <<'EOF'
-alias pci:v00008086d00002725sv*sd*bc*sc*i* iwlwifi
-alias pci:v000017CBd00001103sv*sd*bc*sc*i* ath11k_pci
-alias usb:v8087p0032d*dc*dsc*dp*ic*isc*ip*in* btusb
-alias pci:v00001234d00005678sv*sd*bc*sc*i* mix-drv
-alias acpi*:MIX0001:* mix-drv
-alias pci:v000015B3d0000CB84sv*sd*bc*sc*i* mlxsw_spectrum
-EOF
+usb="ID_FS_USAGE=filesystem DEVNAME=/dev/sdb1 ID_FS_UUID=AAAA-1111"
+# shellcheck disable=SC2086 # word lists, split on purpose
 {
-	echo 'kernel/drivers/net/wireless/intel/iwlwifi/iwlwifi.ko.zst:'
-	echo 'kernel/drivers/net/wireless/intel/iwlwifi/mvm/iwlmvm.ko.zst: kernel/drivers/net/wireless/intel/iwlwifi/iwlwifi.ko.zst'
-	echo 'kernel/drivers/net/wireless/ath/ath11k/ath11k.ko.zst:'
-	echo 'kernel/drivers/net/wireless/ath/ath11k/ath11k_pci.ko.zst: kernel/drivers/net/wireless/ath/ath11k/ath11k.ko.zst'
-	echo 'kernel/drivers/bluetooth/btintel.ko.zst:'
-	echo 'kernel/drivers/bluetooth/btusb.ko.zst: kernel/drivers/bluetooth/btintel.ko.zst'
-	echo 'kernel/drivers/misc/mix-drv.ko.zst:'
-	echo 'kernel/drivers/net/ethernet/mellanox/mlxsw/mlxsw_spectrum.ko.zst:'
-} >"$kmod/modules.dep"
-echo 'mix_drv mix/declared.bin' >"$fwdb"
-echo pci:v000015B3d0000CB84sv000015B3sd00000001bc02sc00i00 >"$fwsys/bus/pci/devices/0000:00:00.0/modalias"
-for f in iwlwifi-ty-a0-gf-a0-89.ucode ath11k/WCN6855/hw2.0/amss.bin.zst 'ath11k/WCN6855/hw2.0/board 2.bin' \
-	intel/ibt-0040-0041.sfi mix/declared.bin mix/whence.bin mellanox/mlxsw.mfa2 qcom/tplg.bin \
-	amd-ucode/microcode.bin; do
-	echo "$f" >"$fwd/$f"
-done
-ln -s iwlwifi-ty-a0-gf-a0-89.ucode "$fwd/iwlwifi-alias.ucode"
-ln -s iwlwifi-ty-a0-gf-a0-89.ucode "$fwd/iwlwifi-unlisted.ucode"
+	wanted_is yes "a FAT stick is mounted" $usb ID_FS_TYPE=vfat
+	wanted_is yes "an internal ext4 partition is mounted" ID_FS_USAGE=filesystem DEVNAME=/dev/nvme0n1p3 ID_FS_TYPE=ext4 ID_FS_UUID=E1
+	wanted_is no "a partition in fstab by UUID is left" ID_FS_USAGE=filesystem DEVNAME=/dev/sda2 ID_FS_TYPE=btrfs ID_FS_UUID=ROOTUUID
+	wanted_is no "a partition in fstab by name is left" ID_FS_USAGE=filesystem DEVNAME=/dev/sdz9 ID_FS_TYPE=ext4 ID_FS_UUID=X
+	wanted_is no "the EFI partition is left" $usb ID_FS_TYPE=vfat ID_PART_ENTRY_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+	wanted_is no "Windows recovery is left" $usb ID_FS_TYPE=ntfs ID_PART_ENTRY_TYPE=de94bba4-06d1-4d40-a16a-bfd50179d6ac
+	wanted_is no "an MBR EFI partition is left" $usb ID_FS_TYPE=vfat ID_PART_ENTRY_TYPE=0xef
+	wanted_is no "swap is left" $usb ID_FS_TYPE=swap
+	wanted_is no "an encrypted partition is left" $usb ID_FS_TYPE=crypto_LUKS
+	wanted_is no "a loop device is left" ID_FS_USAGE=filesystem DEVNAME=/dev/loop0 ID_FS_TYPE=ext4
+	wanted_is no "zram is left" ID_FS_USAGE=filesystem DEVNAME=/dev/zram0 ID_FS_TYPE=ext4
+	wanted_is no "a disc is left" ID_FS_USAGE=filesystem DEVNAME=/dev/sr0 ID_FS_TYPE=iso9660
+	wanted_is no "a partition table is left" ID_FS_USAGE=raid DEVNAME=/dev/sdb ID_FS_TYPE=dos
+	wanted_is no "UDISKS_IGNORE is honoured" $usb ID_FS_TYPE=vfat UDISKS_IGNORE=1
+}
+printf '%s\n' '#!/bin/sh' 'echo /media/x' >"$tmp/stub/findmnt"
+# shellcheck disable=SC2086
+wanted_is no "a partition mounted already is left" $usb ID_FS_TYPE=vfat
+printf '%s\n' '#!/bin/sh' 'exit 0' >"$tmp/stub/findmnt"
 
-# Without WHENCE, only declared names count: nothing here is pruned.
-fwprune_run -n
-is "firmware-prune -n: no WHENCE keeps undeclared firmware (old behaviour)" \
-	"firmware-prune: would prune 0 files (0.0 MiB), kept 11"
+# shellcheck disable=SC2016 # a literal $(x)
+amrun "$SH" -c "$amcall" sh "$am" safe_name 'My Disk/../$(x)'
+if [ "$out" = My-Disk-..-x- ] || [ "$out" = 'My-Disk-..-x' ]; then ok; else bad "automount: safe_name: '$out'"; fi
+amrun "$SH" -c "$amcall" sh "$am" safe_name '../..'
+case $out in */*) bad "automount: safe_name kept a slash: $out" ;; *) ok ;; esac
 
-cat >"$whence" <<'EOF'
---------------------------------------------------------------------------
+# The event loop hands each event's properties, and only the known ones, to
+# handle.
+# shellcheck disable=SC2016 # expanded by the inner shell
+amrun "$SH" -c '. "$1"; handle() { echo "$ACTION $SUBSYSTEM $DEVNAME ${ID_FS_LABEL:-} ${EVIL:-none}"; }
+	printf "%s\n" ACTION=add SUBSYSTEM=block DEVNAME=/dev/sdb1 "ID_FS_LABEL=a b" EVIL=1 "" \
+		ACTION=remove SUBSYSTEM=block DEVNAME=/dev/sdc1 "" | event_loop; wait' sh "$am"
+got=$(printf '%s\n' "$out" | sort)
+want=$(printf '%s\n' 'add block /dev/sdb1 a b none' 'remove block /dev/sdc1  none' | sort)
+if [ "$got" = "$want" ]; then ok; else bad "automount: event_loop: $out"; fi
 
-Driver: iwlwifi - Intel Wireless Wifi
+# ── load-image checks its arguments before touching any store ──
 
-File: iwlwifi-ty-a0-gf-a0-89.ucode
-Link: iwlwifi-alias.ucode -> iwlwifi-ty-a0-gf-a0-89.ucode
-
-Licence: Redistributable. See LICENCE.iwlwifi_firmware for details.
-
---------------------------------------------------------------------------
-
-Driver: ath11k - Qualcomm Technologies 802.11ax chipset support
-
-File: ath11k/WCN6855/hw2.0/amss.bin
-RawFile: "ath11k/WCN6855/hw2.0/board 2.bin"
-
---------------------------------------------------------------------------
-
-Driver: btintel - Intel Bluetooth USB devices
-
-File: intel/ibt-0040-0041.sfi
-
---------------------------------------------------------------------------
-
-Driver: mix-drv - a PCI driver that also binds an ACPI device
-
-File: mix/whence.bin
-
---------------------------------------------------------------------------
-
-Driver: mlxsw_spectrum - Mellanox Spectrum switch
-
-File: mellanox/mlxsw.mfa2
-
---------------------------------------------------------------------------
-
-Driver: Qualcomm ASoC tplg Firmware
-
-File: qcom/tplg.bin
-
---------------------------------------------------------------------------
-EOF
-fwlib_run fw_whence "$fwroot"
-is "firmware: WHENCE paths under their drivers (quotes, links, dashes)" \
-	"$(printf 'Qualcomm\tqcom/tplg.bin')" "$(printf 'ath11k\tath11k/WCN6855/hw2.0/amss.bin')" \
-	"$(printf 'ath11k\tath11k/WCN6855/hw2.0/board 2.bin')" "$(printf 'btintel\tintel/ibt-0040-0041.sfi')" \
-	"$(printf 'iwlwifi\tiwlwifi-alias.ucode')" "$(printf 'iwlwifi\tiwlwifi-ty-a0-gf-a0-89.ucode')" \
-	"$(printf 'mix_drv\tmix/whence.bin')" "$(printf 'mlxsw_spectrum\tmellanox/mlxsw.mfa2')"
-fwlib_run fw_users "$fwroot" 6.2.0_1
-case $out in
-*"$(printf 'ath11k\tath11k_pci')"*"$(printf 'btintel\tbtusb')"*"$(printf 'iwlwifi\tiwlmvm')"*) ok ;;
-*) bad "firmware: fw_users misses a user: $out" ;;
-esac
-fwprune_run -n
-is "firmware-prune -n: WHENCE attribution" "firmware-prune: would prune 5 files (0.0 MiB), kept 6"
-fwprune_run
-is "firmware-prune: WHENCE attribution" "firmware-prune: pruned 5 files (0.0 MiB), kept 6"
-gone=
-for f in iwlwifi-ty-a0-gf-a0-89.ucode iwlwifi-alias.ucode iwlwifi-unlisted.ucode ath11k; do
-	[ ! -e "$fwd/$f" ] && [ ! -L "$fwd/$f" ] || gone="$gone $f"
-done
-if [ -z "$gone" ]; then ok; else bad "firmware-prune: undeclared absent-PCI firmware (links, core+pci pair) still there:$gone"; fi
-kept=
-for f in intel/ibt-0040-0041.sfi mix/declared.bin mix/whence.bin mellanox/mlxsw.mfa2 qcom/tplg.bin \
-	amd-ucode/microcode.bin; do
-	[ -e "$fwd/$f" ] || kept="$kept $f"
-done
-if [ -z "$kept" ]; then ok; else bad "firmware-prune: kept firmware (USB helper, ACPI, present, no module) is missing:$kept"; fi
-
-# The Wi-Fi card appears: its undeclared firmware would come back.
-mkdir -p "$fwsys/bus/pci/devices/0000:00:14.3"
-echo pci:v00008086d00002725sv00008086sd00000024bc02sc80i00 >"$fwsys/bus/pci/devices/0000:00:14.3/modalias"
-fwprune_run -n
-is "firmware-prune -n: a present device keeps its WHENCE firmware" \
-	"firmware-prune: would restore 3 files pruned before (reinstalls the linux-firmware packages)" \
-	"firmware-prune: would prune 0 files (0.0 MiB), kept 6"
-
-mkdir -p "$tmp/plan2"
-fwlib_run fw_prune_plan "$fwroot" "$tmp/plan2"
-is "fw_prune_plan: after a hardware change, succeeds"
-is_list "fw_prune_plan: pruned files wanted again are restored" "$tmp/plan2/restore" \
-	iwlwifi-alias.ucode iwlwifi-ty-a0-gf-a0-89.ucode iwlwifi-unlisted.ucode
-if [ ! -s "$tmp/plan2/delete" ]; then ok; else bad "fw_prune_plan: nothing is deleted after a hardware change"; fi
-fwlib_run fw_prune_plan "$tmp/no-such-root" "$tmp/plan2"
-if [ "$status" -ne 0 ]; then ok; else bad "fw_prune_plan: a root with no kernel modules must fail"; fi
+li=$root/../system/files/usr/libexec/boxes/load-image
+status=0
+out=$(BOXES_STORE="$tmp/store" "$SH" "$li" 2>&1) || status=$?
+if [ "$status" -eq 2 ] && [ ! -e "$tmp/store" ]; then ok; else bad "load-image: no argument: $status $out"; fi
+mkdir -p "$tmp/noimg"
+status=0
+out=$(BOXES_STORE="$tmp/store" "$SH" "$li" "$tmp/noimg" 2>&1) || status=$?
+if [ "$status" -ne 0 ] && [ ! -e "$tmp/store" ]; then
+	case $out in *'no images in'*) ok ;; *) bad "load-image: empty dir: $out" ;; esac
+else
+	bad "load-image: empty dir: $out"
+fi
 
 # ── boxes ──
 
@@ -623,7 +416,9 @@ run boxes_conf -- own ghcr.io/me/box:1
 case $out in *'
 image = ghcr.io/me/box:1') ok ;; *) bad "boxes_conf: own sets the image: $out" ;; esac
 run boxes_conf -- default ''
-if [ "$status" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^image'; then ok; else bad "boxes_conf: default sets no image: $out $err"; fi
+if [ "$status" -eq 0 ] && [ "$(printf '%s\n' "$out" | grep '^image')" = 'image = ghcr.io/itsgjohn/podman-image:test' ]; then ok; else
+	bad "boxes_conf: default sets the base image: $out $err"
+fi
 run boxes_conf -- none ''
 case $out in *'
 image = none') ok ;; *) bad "boxes_conf: none sets image = none: $out" ;; esac
@@ -665,77 +460,47 @@ esac
 
 bx=$(mktemp -d)
 status=0
-out=$("$SH" "$root/../system/boxes/install.sh" --prefix /usr/local --destdir "$bx" 2>&1) || status=$?
+out=$("$SH" "$root/../system/boxes/install.sh" --destdir "$bx" 2>&1) || status=$?
 if [ "$status" -eq 0 ] && [ -x "$bx/usr/local/bin/boxes" ] &&
-	[ -f "$bx/usr/local/share/boxes/templates/cli.box" ] &&
-	[ -x "$bx/usr/local/share/boxes/helpers/vm" ] && [ -d "$bx/etc/boxes/templates" ]; then
+	[ -f "$bx/etc/boxes/templates/cli.box" ] && [ -f "$bx/etc/boxes/templates/desktop.box" ] &&
+	[ -x "$bx/usr/local/share/boxes/helpers/vm" ] && [ -f "$bx/etc/boxes/boxes.conf" ]; then
 	ok
 else
 	bad "boxes install.sh: $out"
 fi
+echo mine >"$bx/etc/boxes/boxes.conf"
+"$SH" "$root/../system/boxes/install.sh" --destdir "$bx" >/dev/null 2>&1
+if [ "$(cat "$bx/etc/boxes/boxes.conf")" = mine ]; then ok; else bad "boxes install.sh replaced boxes.conf"; fi
 rm -rf "$bx"
 
-# ── void-dotfiles checks a bare repository out over the home folder ──
+# ── /etc/profile.d/10-user-bin.sh puts ~/.local/bin after the system folders ──
 
-df=$(mktemp -d)
-if command -v git >/dev/null 2>&1; then
-	vd="$root/../system/files/usr/bin/void-dotfiles"
-	gitq() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
-	r=$df/repo
-	h=$df/home
-	mkdir -p "$r/.config/fish" "$r/.config/helix" "$r/.local/bin" "$h/.config/fish" "$h/.config/mango" "$h/.local"
-	echo new >"$r/.config/fish/config.fish"
-	echo h >"$r/.config/helix/config.toml"
-	echo b >"$r/.local/bin/hello"
-	gitq init "$r" && gitq -C "$r" add -A && gitq -C "$r" commit -m one
-	echo old >"$h/.config/fish/config.fish"
-	echo mine >"$h/.config/mango/config.conf"
-	echo file >"$h/.config/helix"
-	echo taken >"$h/.config/helix.bak"
-	echo notdir >"$h/.local/bin"
-	status=0
-	out=$(HOME=$h "$SH" "$vd" "$r" 2>&1) || status=$?
-	dot() { git --git-dir="$h/.config/dotfiles.git" --work-tree="$h" "$@"; }
-	if [ "$status" -eq 0 ] && [ "$(cat "$h/.config/fish/config.fish")" = new ] &&
-		[ "$(cat "$h/.config/fish/config.fish.bak")" = old ] && [ "$(cat "$h/.config/helix.bak.1")" = file ] &&
-		[ "$(cat "$h/.config/helix/config.toml")" = h ] && [ "$(cat "$h/.config/mango/config.conf")" = mine ] &&
-		[ "$(cat "$h/.local/bin/hello")" = b ] && [ "$(cat "$h/.local/bin.bak")" = notdir ] &&
-		[ ! -e "$h/.git" ] && [ -z "$(dot status --porcelain)" ] &&
-		[ "$(dot config status.showUntrackedFiles)" = no ] &&
-		[ "$(dot rev-parse --abbrev-ref '@{u}')" = origin/main ]; then
-		ok
-	else
-		bad "void-dotfiles: bare checkout over the home: $out"
-	fi
-	status=0
-	out=$(HOME=$h "$SH" "$vd" "$r" 2>&1) || status=$?
-	if [ "$status" -ne 0 ]; then ok; else bad "void-dotfiles: a second run did not refuse"; fi
-	rm -rf "$h/.config/dotfiles.git"
-	status=0
-	out=$(HOME=$h "$SH" "$vd" "$df/nothing" 2>&1) || status=$?
-	if [ "$status" -ne 0 ] && [ ! -e "$h/.config/dotfiles.git" ]; then ok; else bad "void-dotfiles: a bad url left a repository: $out"; fi
-else
-	echo "(git missing: void-dotfiles not tested)"
-fi
-rm -rf "$df"
-
-# ── /etc/profile.d/void-user-bin.sh puts ~/.local/bin after the system folders ──
-
-pf="$root/../system/files/etc/profile.d/void-user-bin.sh"
+pf="$root/../system/files/etc/profile.d/10-user-bin.sh"
 # shellcheck disable=SC2016 # $1 and $PATH expand in the child shell
 out=$(HOME=/home/u PATH=/usr/bin:/bin "$SH" -uc '. "$1"; . "$1"; echo "$PATH"' sh "$pf" 2>&1)
 if [ "$out" = /usr/bin:/bin:/home/u/.local/bin ]; then ok; else bad "profile.d PATH: $out"; fi
 
-# ── system/sync.list names every file under system/files once, and only those ──
+# ── the desktop login script leaves non-interactive shells alone ──
 
-sys=$root/../system
-listed=$(sed 's/#.*//' "$sys/sync.list" | awk 'NF { print $2 }' | sort)
-present=$(cd "$sys/files" && find . -type f | sed 's|^\./||' | sort)
-if [ "$listed" = "$present" ] && [ -z "$(printf '%s\n' "$listed" | uniq -d)" ]; then ok; else
-	bad "sync.list does not match system/files: $(printf '%s\n' "$listed" | diff - "$(printf '%s\n' "$present" >"$tmp/present"; echo "$tmp/present")" | grep '^[<>]' | tr '\n' ' ')"
+pd="$root/../system/files/etc/profile.d/90-desktop.sh"
+mkdir -p "$tmp/dstub"
+# shellcheck disable=SC2016 # expands in the stub
+printf '%s\n' '#!/bin/sh' 'echo "boxes $*" >>"$LOG"' >"$tmp/dstub/boxes"
+chmod +x "$tmp/dstub/boxes"
+# shellcheck disable=SC2016
+LOG=$tmp/dlog PATH="$tmp/dstub:$PATH" "$SH" -c '. "$1"' sh "$pd" </dev/null >/dev/null 2>&1 || true
+if [ ! -e "$tmp/dlog" ]; then ok; else bad "90-desktop.sh ran boxes in a non-interactive shell: $(cat "$tmp/dlog")"; fi
+
+# ── exec_files: the programs under system/files, and only those ──
+
+sysfiles=$root/../system/files
+run exec_files
+# shellcheck disable=SC2086 # a word list
+listed=$(printf '%s\n' $out | sort)
+present=$(cd "$sysfiles" && find . -type f -exec sh -c 'head -c2 "$1" | grep -q "#!"' sh {} \; -print | sed 's|^\./||' | sort)
+if [ "$listed" = "$present" ]; then ok; else
+	bad "exec_files does not match the scripts in system/files: listed '$(echo "$listed" | tr '\n' ' ')', present '$(echo "$present" | tr '\n' ' ')'"
 fi
-bad_parts=$(sed 's/#.*//' "$sys/sync.list" | awk 'NF && $1 !~ /^(session|path|dotfiles|chooser|automount|zram|repository|fonts|fixes|skip)$/ { print $1 }')
-if [ -z "$bad_parts" ]; then ok; else bad "sync.list: unknown parts: $bad_parts"; fi
 
 echo "$SH: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

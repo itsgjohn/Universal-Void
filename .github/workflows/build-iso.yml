@@ -1,4 +1,4 @@
-# Builds the live ISO on GitHub's machines and offers it for download.
+# Checks the installer and builds the live ISO on GitHub's machines.
 #
 # When it runs: on every push to the main branch (except pushes that only
 # change docs), and when you press "Run workflow" on the Actions tab.
@@ -32,7 +32,7 @@ jobs:
       - name: Get the code
         uses: actions/checkout@v4
 
-      # The build needs about 15 GB. GitHub's machine comes with big
+      # The ISO build needs about 15 GB. GitHub's machine comes with big
       # preinstalled tools we don't use; deleting them frees about 20 GB.
       - name: Free disk space
         run: |
@@ -51,7 +51,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso python3-pexpect shellcheck dash skopeo
+          sudo apt-get install -y -q shellcheck dash
 
       # The installer needs exactly this Zig version. The checksum makes sure
       # the download is the real one.
@@ -78,44 +78,19 @@ jobs:
         run: |
           sh dev/test-backend.sh
           SH=dash sh dev/test-backend.sh
-          sh dev/test-sync.sh
-          SH=dash sh dev/test-sync.sh
+
+      # The snapshot command on a real Btrfs file system (a loop image).
+      - name: Snapshot tests
+        run: |
+          sudo apt-get install -y -q btrfs-progs
+          sudo sh installer/dev/test-snap.sh
 
       - name: Check shell scripts
         run: |
-          for f in $(grep -rlE '^#!/bin/sh' void-sync installer/backend installer/iso installer/dev system); do
+          for f in $(grep -rlE '^#!/bin/sh' installer/backend installer/iso installer/dev system); do
             shellcheck -s sh "$f"
             dash -n "$f"
           done
 
-      - name: Download the stock Void ISO
-        run: sh installer/iso/get-stock-iso.sh
-
-      # The default boxes image, for offline installs: a copy of system/
-      # (boxes itself is in system/boxes/) with the image saved as one file.
-      - name: Get the boxes image
-        env:
-          # TEST-TAGS: back to :latest before merging.
-          BOXES_IMAGE: ghcr.io/itsgjohn/podman-image:test
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh installer/iso/get-boxes-image.sh build/system
-
-      - name: Build the ISO
-        run: python3 installer/iso/build-iso.py --system build/system
-
-      - name: Upload the ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: void-installer-iso
-          path: build/void-installer.iso
-          compression-level: 0
-          retention-days: 30
-
-      - name: Upload the build log (only when the build failed)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iso-build-log
-          path: build/iso-build.log
-          if-no-files-found: ignore
+      # The Alpine ISO build comes here next. Until it lands, this workflow
+      # only runs the checks above, and Check ISO finds no ISO to boot.

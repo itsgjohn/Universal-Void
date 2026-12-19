@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034 # openrc-run reads these variables
+# Mounts drives and phones under /media as they are plugged in, and unmounts
+# them when they go: see /usr/libexec/universal/automount.
+
+description="Mount drives and phones under /media"
+command=/usr/libexec/universal/automount
+command_background=yes
+pidfile=/run/automount.pid
+output_log=/var/log/automount.log
+error_log=/var/log/automount.log
+
+depend() {
+	need udev media
+	after udev-settle
+}

@@ -1,10 +1,12 @@
 #!/bin/sh
 # Installs boxes (the setup directory's boxes/, which is system/boxes/ in
-# this repository) with its own install.sh, writes /etc/boxes/boxes.conf for the chosen image
-# (VOID_BOXES: default, own or none; VOID_BOXES_IMAGE for own), makes every
-# account's Podman read the shared image store, and puts the image there:
-#   default  loaded from the ISO (images/podman-image.oci.tar); when that
-#            fails, the boxes-load service loads it at the first boot
+# this repository) with its own install.sh, writes /etc/boxes/boxes.conf for
+# the chosen base image (VOID_BOXES: default, own or none; VOID_BOXES_IMAGE
+# for own), makes every account's Podman read the shared image store, and
+# puts images there:
+#   default  the base and desktop images, loaded from the ISO (images/, an
+#            OCI layout and its refs); when that fails, the boxes-load
+#            service loads them at the first boot
 #   own      pulled when the install is online; else boxes pulls it later
 #   none     nothing
 # A missing image never fails the install: boxes downloads one when used.
@@ -27,8 +29,8 @@ esac
 # --- The boxes tool --------------------------------------------------------
 src=$setup/boxes
 if [ -f "$src/install.sh" ]; then
-	# Its own installer, into the new system, under /usr/local.
-	run sh "$src/install.sh" --prefix /usr/local --destdir "$T"
+	# Its own installer, into the new system: /usr/local and /etc/boxes.
+	run sh "$src/install.sh" --destdir "$T"
 fi
 if [ -x "$T/usr/local/bin/boxes" ]; then
 	say "boxes installed: /usr/local/bin/boxes"
@@ -46,37 +48,34 @@ mkdir -p "$T/etc/containers" "$T$BOXES_STORE"
 storage_conf_store "$T/etc/containers/storage.conf" "$BOXES_STORE"
 say "image store shared by every account: $BOXES_STORE"
 
-# leave_for_first_boot ARCHIVE NAME: copies the archive into the new system
-# and starts the boxes-load service there.
+# leave_for_first_boot DIR: copies the images into the new system and turns
+# on the boxes-load service there.
 leave_for_first_boot() {
-	mkdir -p "$T/usr/share/boxes/images"
-	cp "$1" "$T/usr/share/boxes/images/podman-image.oci.tar"
-	printf '%s\n' "$2" >"$T/usr/share/boxes/images/podman-image.ref"
-	mkdir -p "$T/etc/runit/runsvdir/default"
-	ln -sfn /etc/sv/boxes-load "$T/etc/runit/runsvdir/default/boxes-load"
-	say "the image is loaded at the first boot (service boxes-load)"
+	mkdir -p "$T/usr/share/boxes"
+	rm -rf "$T/usr/share/boxes/images"
+	cp -R "$1" "$T/usr/share/boxes/images"
+	in_target rc-update add boxes-load default >/dev/null
+	say "the images are loaded at the first boot (service boxes-load)"
 }
 
 case $mode in
 default)
-	archive=$setup/images/podman-image.oci.tar
-	name=$(cat "$setup/images/podman-image.ref" 2>/dev/null || echo "$BOXES_DEFAULT_IMAGE")
-	check_image "$name"
-	if [ ! -f "$archive" ]; then
-		warn "the ISO carries no boxes image; boxes downloads $name the first time it is used"
+	images=$setup/images
+	if [ ! -f "$images/refs" ]; then
+		warn "the ISO carries no boxes image; boxes downloads it the first time it is used"
 	else
-		# The archive is read in place: its folder is bound into the target.
+		# The images are read in place: their folder is bound into the target.
 		mkdir -p "$T/run/boxes-src"
-		run mount --bind "${archive%/*}" "$T/run/boxes-src"
+		run mount --bind "$images" "$T/run/boxes-src"
 		rc=0
-		in_target /usr/libexec/boxes/load-image /run/boxes-src/podman-image.oci.tar "$name" || rc=$?
+		in_target /usr/libexec/boxes/load-image /run/boxes-src || rc=$?
 		umount "$T/run/boxes-src" 2>/dev/null || true
 		rmdir "$T/run/boxes-src" 2>/dev/null || true
 		if [ "$rc" -eq 0 ]; then
-			say "image loaded: $name"
+			say "images loaded: $(awk '{ print $2 }' "$images/refs" | tr '\n' ' ')"
 		else
-			warn "loading the image failed (exit $rc)"
-			leave_for_first_boot "$archive" "$name"
+			warn "loading the images failed (exit $rc)"
+			leave_for_first_boot "$images"
 		fi
 	fi
 	;;

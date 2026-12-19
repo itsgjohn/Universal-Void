@@ -250,18 +250,16 @@ is written there.
 ## Test images
 
 While this branch is tested, boxes and the ISO use the Podman-Image test
-tags (`:test`, `:test-gui`, `:test-vm`). Before merging, put back `:latest`,
-`:gui` and `:vm` in these places (`grep -rn TEST-TAGS` finds them all):
+tags (`:test`, `:test-gui`, `:test-vm`, `:test-desktop`). Before merging, put
+back the release tags in these places (`grep -rn TEST-TAGS` finds them all):
 
-- `system/boxes/boxes.conf`: the `image`, `image.gui` and `image.vm` lines
-- `.github/workflows/build-iso.yml`: `BOXES_IMAGE`
-- `installer/iso/get-boxes-image.sh`: the default image
-- `installer/backend/lib.sh`: `BOXES_DEFAULT_IMAGE`
-- `system/files/etc/sv/boxes-load/run`: the fallback name
-- `.github/workflows/build-iso.yml`: take `claude/access-check` out of the
-  push branches
-- `.github/workflows/test-boxes.yml`: the same
-- `.github/workflows/check-iso.yml`: the same
+- `system/boxes/boxes.conf` and `installer/backend/lib.sh`
+  (`BOXES_DEFAULT_IMAGE`): the base image
+- `system/boxes/templates/{gui,vm,desktop}.box`: the `image` lines
+- `installer/iso/get-boxes-image.sh` and `.github/workflows/build-iso.yml`:
+  the images put on the ISO
+- `.github/workflows/{build-iso,check-iso,test-boxes}.yml`: take
+  `claude/access-check` out of the push branches
 
 `installer/dev/test-boxes.sh` tests boxes end to end with the real images
 (the Test boxes workflow runs it with rootless Podman).

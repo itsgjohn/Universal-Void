@@ -1,77 +1,72 @@
-# Packages of the installed system: one name per line, "#" starts a comment.
-# The live ISO carries all of these (and their dependencies) in its offline
-# repository. noctalia comes from the Universal Void repository
-# (https://universalrepo.pages.dev/void); the rest from the Void repositories.
+# Packages of the installed system (Alpine Linux 3.25): one name per line, "#"
+# starts a comment, NAME@testing comes from Alpine's testing repository. The
+# live ISO carries all of these and their dependencies in its offline
+# repository. The host is CLI only: apps, the desktop and the terminal tools
+# run in boxes (Podman containers).
 
-# Base system, kernel, firmware, graphics
-base-system
-dash
-dracut
-linux
+# Base system, kernel, firmware
+alpine-base
+linux-lts
 linux-firmware
-linux-firmware-network
-linux-firmware-amd
-linux-firmware-intel
-linux-firmware-nvidia
-mesa
-mesa-dri
+intel-ucode
+amd-ucode
+mkinitfs
+musl-locales
 tzdata
-vulkan-loader
-
-# Boot and filesystem
-grub
-grub-x86_64-efi
-efibootmgr
-btrfs-progs
-grub-btrfs
-inotify-tools
-os-prober
-
-# Applications and desktop
-dejavu-fonts-ttf
-noto-fonts-ttf
-noto-fonts-emoji
-elinks
-fastfetch
-foot
-git
-gvfs
-libnotify
-mangowc
-noctalia
-
-# Containers
-podman
-crun
-# boxes: on-host (socat) and the gui box's filtered D-Bus (xdg-dbus-proxy)
-socat
-xdg-dbus-proxy
-slirp4netns
-fuse-overlayfs
+kbd
+kbd-bkeymaps
+util-linux
+eudev
+udev-init-scripts
+udev-init-scripts-openrc
+doas
 shadow
 
-# Hardware support
-pipewire
-libspa-bluetooth
-alsa-pipewire
-wireplumber
-wireplumber-elogind
-bluez
-brightnessctl
-dbus
-elogind
-pciutils
-polkit
-NetworkManager
-usbmuxd
-# Phones, mounted by void-automount: iPhones (ifuse, pairing tools) and
-# Android in file transfer mode (simple-mtpfs).
-ifuse
-libimobiledevice
-simple-mtpfs
-usbutils
-udisks2
+# Boot and filesystems (GRUB, Btrfs and snapshots, drives under /media)
+grub
+grub-efi
+efibootmgr
+os-prober
+btrfs-progs
 dosfstools
 exfatprogs
 ntfs-3g
+e2fsprogs
+
+# Seat, session bus, network, time
+seatd
+seatd-openrc
+dbus
+dbus-openrc
+networkmanager
+networkmanager-openrc
+networkmanager-wifi
+networkmanager-cli
+wpa_supplicant
+chrony
+chrony-openrc
+
+# Containers (boxes)
+podman
+podman-openrc
+crun
+netavark
+aardvark-dns
+passt
 fuse3
+fuse-overlayfs
+socat
+git
+
+# Phones under /media
+ifuse
+usbmuxd
+libimobiledevice-progs
+go-mtpfs@testing
+
+# Fonts and icons, mounted read-only into every box
+font-dejavu
+font-noto
+font-noto-emoji
+adwaita-icon-theme
+hicolor-icon-theme

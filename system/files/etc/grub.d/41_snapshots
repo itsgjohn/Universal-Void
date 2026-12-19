@@ -1,0 +1,5 @@
+#!/bin/sh
+# A read-only boot entry for each snapshot that snap keeps (see: snap list).
+# grub-mkconfig runs this; snap writes the entries.
+[ -x /usr/local/sbin/snap ] || exit 0
+exec /usr/local/sbin/snap grub

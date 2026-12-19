@@ -1,0 +1,9 @@
+#!/bin/sh
+# At the first boot after `snap rollback`: the GRUB menu lists the snapshots
+# as they are now, and the system from before the rollback is deleted (it is
+# kept as a snapshot).
+if [ -e /etc/snap/grub-update ]; then
+	rm -f /etc/snap/grub-update
+	/usr/local/sbin/snap prune
+	/usr/local/sbin/snap grub-update
+fi

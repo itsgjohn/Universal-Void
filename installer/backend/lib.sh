@@ -1,7 +1,8 @@
 # Shared by the hooks; sourced with ".", not run. POSIX sh.
 #
-# The hooks install onto $TARGET (default /mnt). The system's own files come
-# from the setup directory (see setup_dir): packages.txt, bin/snap and files/.
+# The hooks install Alpine Linux onto $TARGET (default /mnt). The system's own
+# files come from the setup directory (see setup_dir): packages.txt, bin/snap,
+# files/, boxes/, and on the ISO images/ (the boxes image) and dotfiles.bundle.
 
 TARGET=${VOID_TARGET:-/mnt}
 STAGE=backend
@@ -131,7 +132,7 @@ swap_gib() {
 # the others keep their content across a rollback.
 subvolumes() {
 	printf '%s\n' '@ /' '@home /home' '@snapshots /.snapshots' '@log /var/log' \
-		'@cache /var/cache/xbps'
+		'@cache /var/cache'
 	[ "$(swap_gib)" -eq 0 ] || echo '@swap /swap'
 }
 
@@ -168,74 +169,98 @@ check_value() {
 	esac
 }
 
-# enable_locales <libc-locales file>: uncomments the chosen locales (and the
-# rescue en_US.UTF-8) in /etc/default/libc-locales, whose lines read
-# "#de_DE.UTF-8 UTF-8". An unknown locale fails.
-enable_locales() {
-	file=$1
-	set -f
-	# shellcheck disable=SC2086 # a space list, split on purpose
-	set -- ${VOID_LOCALE:-} ${VOID_EXTRA_LOCALES:-} en_US.UTF-8
-	set +f
-	check_names "$@" || die "bad locale name"
-	for name; do
-		re=$(printf '%s' "$name" | sed 's/[.]/\\./g')
-		grep -q "^#*$re " "$file" || die "unknown locale: $name"
-		sed -i "s/^#*\($re \)/\1/" "$file"
-	done
+# exec_files: the system files (under files/) that are programs, mode 0755.
+exec_files() {
+	echo etc/init.d/zram etc/init.d/media etc/init.d/automount etc/init.d/boxes-load \
+		usr/libexec/universal/automount usr/libexec/boxes/load-image \
+		etc/apk/commit_hooks.d/snap.pre-commit etc/grub.d/41_snapshots etc/local.d/snap.start
 }
 
-# mango_keyboard <config>: writes the chosen XKB layouts, variants and switch
-# key into Mango's config. Mango rejects a line with an empty value, so a
-# setting without one is left out.
-mango_keyboard() {
+# lang_profile: /etc/profile.d/00-lang.sh, the system language (musl has no
+# locale files to generate: musl-locales translates messages, and LANG picks
+# the language).
+lang_profile() {
+	lang=${VOID_LOCALE:-en_US.UTF-8}
+	check_names "$lang" || die "bad locale name: $lang"
+	echo "# Written by the installer: the system language."
+	echo "export LANG=$lang"
+	echo "export LC_COLLATE=C"
+}
+
+# xkb_profile: /etc/profile.d/30-keyboard.sh, the desktop keyboard layouts. A
+# Wayland compositor (in the desktop box, which gets these variables) reads
+# XKB_DEFAULT_*; a setting without a value is left out.
+xkb_profile() {
 	for v in "${VOID_XKB_LAYOUT:-us}" "${VOID_XKB_VARIANT:-}" "${VOID_XKB_OPTIONS:-}"; do
 		check_value "$v"
 	done
-	set_line "$1" xkb_rules_layout "xkb_rules_layout=${VOID_XKB_LAYOUT:-us}"
-	mango_optional "$1" xkb_rules_variant "${VOID_XKB_VARIANT:-}"
-	mango_optional "$1" xkb_rules_options "${VOID_XKB_OPTIONS:-}"
+	echo "# Written by the installer: the desktop keyboard layouts and switch key."
+	echo "export XKB_DEFAULT_LAYOUT=${VOID_XKB_LAYOUT:-us}"
+	[ -z "${VOID_XKB_VARIANT:-}" ] || echo "export XKB_DEFAULT_VARIANT=$VOID_XKB_VARIANT"
+	[ -z "${VOID_XKB_OPTIONS:-}" ] || echo "export XKB_DEFAULT_OPTIONS=$VOID_XKB_OPTIONS"
 }
 
-# mango_optional <config> <key> <value>: sets key, or removes it when value is
-# empty.
-mango_optional() {
-	if [ -n "$3" ]; then
-		set_line "$1" "$2" "$2=$3"
-	else
-		sed -i "/^[[:space:]]*$2[[:space:]]*=/d" "$1"
-	fi
+# apk_repositories <version>: the new system's /etc/apk/repositories: Alpine's
+# main and community repositories of that release, and testing (tagged, so
+# only packages named NAME@testing come from it).
+apk_repositories() {
+	mirror=https://dl-cdn.alpinelinux.org/alpine
+	echo "$mirror/v$1/main"
+	echo "$mirror/v$1/community"
+	echo "@testing $mirror/edge/testing"
 }
 
-# mango_launcher <config>: Mango's own config starts rofi, which is not
-# installed; its launcher key opens Noctalia's launcher instead.
-mango_launcher() {
-	sed -i 's/spawn,rofi -show drun[[:space:]]*$/spawn,noctalia msg panel-toggle launcher/' "$1"
+# runlevels: the OpenRC services the system turns on, "<service> <runlevel>",
+# in order. udev replaces mdev; NetworkManager replaces Alpine's networking;
+# local runs /etc/local.d (snap's first boot after a rollback).
+runlevels() {
+	printf '%s\n' 'devfs sysinit' 'dmesg sysinit' 'udev sysinit' 'udev-trigger sysinit' \
+		'udev-settle sysinit' \
+		'hwclock boot' 'modules boot' 'sysctl boot' 'hostname boot' 'bootmisc boot' \
+		'syslog boot' 'seedrng boot' 'loadkeys boot' 'cgroups boot' 'zram boot' 'media boot' \
+		'dbus default' 'seatd default' 'networkmanager default' 'chronyd default' \
+		'udev-postmount default' 'automount default' 'local default' \
+		'mount-ro shutdown' 'killprocs shutdown' 'savecache shutdown'
 }
 
-# mango_terminal <config>: the terminal key opens the terminal chooser
-# (void-term), which opens the default choice when one is set; alt+ctrl+Return
-# always shows the choices.
-mango_terminal() {
-	sed -i 's/spawn,foot[[:space:]]*$/spawn,foot -e void-term/' "$1"
-	grep -q 'void-term --choose' "$1" ||
-		printf '%s\n' 'bind=alt+ctrl,Return,spawn,foot -e void-term --choose' >>"$1"
+# initramfs_features: the mkinitfs features: what the initramfs needs to find
+# and mount a Btrfs root on SATA, NVMe, USB or a virtual disk.
+initramfs_features() {
+	echo "ata base btrfs ide keymap kms nvme scsi usb virtio"
 }
 
-# exec_files: the system files (under files/) that are programs, mode 0755.
-exec_files() {
-	echo usr/bin/void-session usr/bin/void-automount usr/bin/void-term usr/bin/void-dotfiles \
-		usr/bin/firmware-prune usr/libexec/elogind/elogind.wrapper usr/libexec/boxes/load-image \
-		etc/sv/zram/run etc/sv/zram/finish etc/sv/agetty-generic/run etc/sv/boxes-load/run
+# grub_cmdline: the kernel command line of every GRUB entry, besides root and
+# rootflags (GRUB adds those). Alpine's initramfs loads these modules first.
+grub_cmdline() {
+	line="modules=sd-mod,usb-storage,btrfs,nvme rootfstype=btrfs quiet"
+	[ "${VOID_SERIAL_CONSOLE:-0}" != 1 ] || line="$line console=tty0 console=ttyS0,115200n8"
+	echo "$line"
 }
 
-# mango_autostart <config>: Mango starts Noctalia and `boxes start` (boxes
-# pick up this session's Wayland and sound sockets) with every session.
-mango_autostart() {
-	grep -qE '^[[:space:]]*exec_once[[:space:]]*=[[:space:]]*noctalia([[:space:]]|$)' "$1" ||
-		printf '\nexec_once=noctalia\n' >>"$1"
-	grep -q 'exec_once=boxes start' "$1" ||
-		printf '%s\n' 'exec_once=boxes start' >>"$1"
+# add_modules <modules file> <module>...: lists each module in /etc/modules
+# (loaded at boot by the modules service), once.
+add_modules() {
+	file=$1
+	shift
+	for m; do
+		grep -qxF "$m" "$file" 2>/dev/null || echo "$m" >>"$file"
+	done
+}
+
+# next_subid <file>: the first number after every range in /etc/subuid or
+# /etc/subgid, at least 100000.
+next_subid() {
+	awk -F: 'BEGIN { n = 100000 } NF >= 3 && $2 + $3 > n { n = $2 + $3 } END { print n }' "$1" 2>/dev/null ||
+		echo 100000
+}
+
+# add_subids <root> <account>: gives an account a range of 65536 subordinate
+# user and group IDs, for rootless containers, unless it has one.
+add_subids() {
+	for f in "$1/etc/subuid" "$1/etc/subgid"; do
+		touch "$f"
+		grep -q "^$2:" "$f" || echo "$2:$(next_subid "$f"):65536" >>"$f"
+	done
 }
 
 # add_shell <shells file> <shell>: lists shell in /etc/shells, once.
@@ -243,27 +268,20 @@ add_shell() {
 	grep -qxF "$2" "$1" 2>/dev/null || echo "$2" >>"$1"
 }
 
-# sudo_wheel_rule: the sudoers line that lets the wheel group use sudo.
-sudo_wheel_rule() {
-	echo '%wheel ALL=(ALL:ALL) ALL'
-}
-
-# services: the runit services the system turns on, in order.
-services() {
-	echo udevd dbus elogind polkitd NetworkManager usbmuxd zram grub-btrfs
-}
-
 # groups_for <role> <permissions>: the groups of an account, comma separated.
-# Roles: admin (adds wheel, for sudo) or standard. Permissions (comma list):
-# devices, audio, virtualization, containers (subuid ranges, no group).
+# Roles: admin (adds wheel, for doas) or standard. Permissions (comma list):
+# devices (graphics, input, the seat, drives and phones under /media; the
+# desktop box needs it), audio, virtualization, containers (subuid ranges, no
+# group). Administrators are also in boxes, for the shared boxes; others are
+# added later with `doas adduser NAME boxes`.
 groups_for() (
 	groups=
 	add() { groups="$groups${groups:+,}$1"; }
-	[ "$1" = admin ] && add wheel
+	[ "$1" = admin ] && add wheel,boxes
 	IFS=,
 	for perm in $2; do
 		case $perm in
-		devices) add video,input,storage,optical,plugdev,network ;;
+		devices) add video,input,seat,storage,cdrom,netdev ;;
 		audio) add audio ;;
 		virtualization) add kvm ;;
 		admin | containers | '') ;;
@@ -309,9 +327,8 @@ unmount_target() {
 
 # ── boxes (hooks/65-boxes.sh) ──
 
-# The image the default choice uses, unless the ISO's images/podman-image.ref
-# names another.
-# TEST-TAGS: back to :latest before merging.
+# The base image: cli and templates without an image of their own use it.
+# TEST-TAGS: back to the release tag before merging.
 BOXES_DEFAULT_IMAGE=ghcr.io/itsgjohn/podman-image:test
 
 # The image store every account's Podman reads, read-only, besides its own.
@@ -326,15 +343,16 @@ check_image() {
 	[ "${#1}" -le 255 ] || die "bad boxes image (too long): $1"
 }
 
-# boxes_conf <mode> <image>: prints /etc/boxes/boxes.conf for a choice:
-# default sets no image, so every template keeps its own (:latest, :gui,
-# :vm); own sets one image for every template; none sets "none".
+# boxes_conf <mode> <image>: prints /etc/boxes/boxes.conf for a choice. The
+# 'image' line is the base image (cli, and templates without one of their
+# own); gui, vm and desktop keep theirs. default: the Podman-Image base;
+# own: the image typed at install; none: "none", so cli needs one set later.
 boxes_conf() {
-	echo "# Written by the installer. The image boxes starts from:"
-	echo "#   image = NAME         every template"
-	echo "#   image.TEMPLATE = NAME  one template (cli, gui, vm, ...)"
+	echo "# /etc/boxes/boxes.conf, written by the installer."
+	echo "#   image = NAME             templates without an image of their own (cli)"
+	echo "#   image.TEMPLATE = NAME    one template, over its own image"
 	case $1 in
-	default) echo "# Default: each template uses its own image from ghcr.io/itsgjohn/podman-image." ;;
+	default) echo "image = $BOXES_DEFAULT_IMAGE" ;;
 	own) echo "image = $2" ;;
 	none)
 		echo "# No image was chosen at install; set one here."

@@ -1,11 +1,10 @@
-# gui: graphical apps. Sees only your home and /media/$USER (disks and
-# phones that are plugged in later show up too). Wayland, sound, GPU, the
-# host's fonts and icons read-only, and filtered D-Bus for notifications,
-# tray icons and portals.
-network = host
-mount   = /media/$USER
-wayland = yes
-sound   = yes
+# gui: graphical apps, with the Helium browser. Your real home, the disks
+# and phones under /media, the runtime folder (Wayland, sound, D-Bus) and
+# the GPU (NVIDIA too when the host has its driver).
+# TEST-TAGS: back to :gui before merging.
+image   = ghcr.io/itsgjohn/podman-image:test-gui
+home    = real
+media   = yes
+session = yes
 gpu     = yes
-fonts   = yes
-dbus    = filtered
+network = host

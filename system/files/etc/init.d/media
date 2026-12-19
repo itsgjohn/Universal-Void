@@ -1,0 +1,37 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034 # openrc-run reads these variables
+# Prepares the folders that logins and boxes need, at boot:
+#   - / becomes a shared mount, so a disk or phone mounted later under /media
+#     also shows up inside boxes that already run (and Podman's rootless pause
+#     process, started later, inherits it)
+#   - /media, where automount mounts drives and phones (group storage)
+#   - /run/user/<uid> (mode 0700) for every account and the boxes service
+#     user. There is no logind: the login script makes the folder for an
+#     account added after this boot (/run/user is sticky, like /tmp).
+
+description="Shared / mount, /media and runtime folders"
+
+depend() {
+	need localmount
+	before automount
+}
+
+start() {
+	ebegin "Preparing /media and /run/user"
+	mount --make-rshared /
+	mkdir -p /media /run/user
+	chgrp storage /media 2>/dev/null
+	chmod 0755 /media
+	chmod 1777 /run/user
+	while IFS=: read -r name _ uid gid _; do
+		case $uid in
+		'' | *[!0-9]*) continue ;;
+		esac
+		if { [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ]; } || [ "$name" = boxes ]; then
+			mkdir -p "/run/user/$uid"
+			chown "$uid:$gid" "/run/user/$uid"
+			chmod 0700 "/run/user/$uid"
+		fi
+	done </etc/passwd
+	eend 0
+}

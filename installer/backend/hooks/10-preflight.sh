@@ -54,14 +54,14 @@ repo=${VOID_OFFLINE_REPO:-}
 [ -n "$repo" ] || die "no package repository on the live medium (VOID_OFFLINE_REPO)"
 for r in $repo; do
 	case $r in
-	/*) [ -e "$r/x86_64-repodata" ] || die "not a package repository: $r" ;;
+	/*) [ -e "$r/x86_64/APKINDEX.tar.gz" ] || die "not a package repository: $r" ;;
 	esac
 done
 count=$(package_list | wc -l) || die "the package list is not usable"
 say "$count packages to install from $repo"
 
 for tool in lsblk blkid findmnt wipefs sfdisk mkfs.vfat mkfs.btrfs btrfs \
-	xbps-install chroot mount umount awk sed; do
+	apk chroot mount umount awk sed git; do
 	command -v "$tool" >/dev/null || die "missing tool on the live system: $tool"
 done
 [ -d "$(setup_dir)/files" ] || die "missing system files: $(setup_dir)/files"

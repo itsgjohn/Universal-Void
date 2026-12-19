@@ -1,0 +1,21 @@
+# desktop: the box your Wayland desktop runs in. Started at login on a
+# console (tty); you start your compositor from its shell yourself.
+# input, seat and podman work only in root's templates (this folder).
+# TEST-TAGS: back to :desktop before merging.
+image   = ghcr.io/itsgjohn/podman-image:test-desktop
+home    = real
+media   = yes
+session = yes
+gpu     = yes
+network = host
+# keyboards and mice, and seatd to open them and the screens
+input   = yes
+seat    = yes
+# your Podman (CONTAINER_HOST), so boxes beside the desktop can be run from it
+podman  = yes
+# the system D-Bus (NetworkManager, disks)
+sysbus  = yes
+# the keyboard layout chosen at install
+env     = XKB_DEFAULT_LAYOUT
+env     = XKB_DEFAULT_VARIANT
+env     = XKB_DEFAULT_OPTIONS

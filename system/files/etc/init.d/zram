@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034 # openrc-run reads these variables
+# Compressed swap in RAM (zram): half the RAM, at most 8 GiB, zstd. Settings in
+# /etc/zram.conf (size=<MiB>, algorithm=<name>, disabled=yes). Never fails the
+# boot. The functions are in /usr/lib/universal/zram.sh.
+
+description="Swap in compressed RAM"
+
+depend() {
+	need localmount
+	after modules
+}
+
+start() {
+	ebegin "Setting up zram swap"
+	# shellcheck disable=SC1091
+	. /usr/lib/universal/zram.sh
+	zram_setup
+	eend 0
+}
+
+stop() {
+	ebegin "Turning off zram swap"
+	awk '$1 ~ "^/dev/zram" { print $1 }' /proc/swaps | while read -r dev; do
+		swapoff "$dev" && zramctl --reset "$dev"
+	done
+	eend 0
+}

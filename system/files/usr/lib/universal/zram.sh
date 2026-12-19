@@ -1,5 +1,5 @@
-#!/bin/sh
-# Library for the zram service (/etc/sv/zram). Sourced by its run script and
+# shellcheck shell=sh
+# Library for the zram service (/etc/init.d/zram). Sourced by its run script and
 # by tests; defines functions only. POSIX sh.
 #
 # Defaults: size = RAM/2 capped at 8 GiB, zstd, swap priority 100.
@@ -7,7 +7,7 @@
 #   size=<MiB>   algorithm=<name>   disabled=yes
 # Lines starting with # are ignored.
 
-ZRAM_CONF=${ZRAM_CONF:-/var/lib/void/zram.conf}
+ZRAM_CONF=${ZRAM_CONF:-/etc/zram.conf}
 ZRAM_MEMINFO=${ZRAM_MEMINFO:-/proc/meminfo}
 ZRAM_MAX_MIB=8192
 ZRAM_PRIO=100

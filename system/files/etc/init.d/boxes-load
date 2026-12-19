@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034 # openrc-run reads these variables
+# Loads the boxes image the installer could not load into the shared image
+# store (/usr/lib/containers/storage), then turns itself off.
+
+description="Load the boxes image once"
+
+depend() {
+	need localmount
+	after net
+}
+
+start() {
+	dir=/usr/share/boxes/images
+	if [ ! -f "$dir/refs" ]; then
+		rc-update del boxes-load default >/dev/null 2>&1
+		return 0
+	fi
+	ebegin "Loading the boxes images"
+	if /usr/libexec/boxes/load-image "$dir"; then
+		rm -rf "$dir"
+		rc-update del boxes-load default >/dev/null 2>&1
+		eend 0
+	else
+		eend 1 "loading failed; it is tried again at the next boot"
+	fi
+}

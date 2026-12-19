@@ -15,7 +15,7 @@ if [ "$VOID_STRATEGY" = whole ] || [ "${VOID_EFI_FORMAT:-0}" = 1 ]; then
 else
 	say "keeping the ESP $esp as it is (other systems' boot files stay)"
 fi
-run mkfs.btrfs -f -L void "$root"
+run mkfs.btrfs -f -L root "$root"
 
 top=$(mktemp -d)
 run mount -o subvolid=5 "$root" "$top"
