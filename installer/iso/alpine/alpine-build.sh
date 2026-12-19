@@ -1,6 +1,6 @@
 #!/bin/sh
 # alpine-build.sh <build dir>: the part of the ISO build that runs inside an
-# alpine:3.25 container, as root, from the repository root (build-iso.sh
+# alpine:3.25 container, as root (mkimage itself runs as a user), from the repository root (build-iso.sh
 # starts it). It uses Alpine's own image tool, mkimage.sh from aports, with
 # the profile in mkimg.universal.sh. build-iso.sh has already put the payload
 # (installer, backend, system files) in <build dir>/payload. Writes
@@ -32,13 +32,20 @@ say "installing the build tools"
 apk add --no-cache --quiet abuild alpine-conf apk-tools busybox fakeroot syslinux \
 	xorriso squashfs-tools mtools grub grub-efi git musl-locales openssl
 
+# mkimage runs as an ordinary user: apk 3 refuses its --no-chown as root.
+# The user "build" owns the signing key, the work folders and ~/.mkimage.
+id build >/dev/null 2>&1 || adduser -D -h /home/build build
+addgroup build abuild
+bhome=/home/build
+
 # A signing key for the ISO's repository and its kernel modules. Its public
 # half goes into the ISO's initramfs, so the live system trusts the
-# repository, and from there into every installed system.
-# We are root already: SUDO is empty (else it calls doas, which is not here).
+# repository, and from there into every installed system. abuild-keygen
+# writes ~/.abuild/abuild.conf, which mkimage reads for PACKAGER_PRIVKEY.
 say "making a signing key"
-SUDO='' USER=${USER:-root} PACKAGER=${PACKAGER:-Universal ISO <iso@localhost>} \
-	abuild-keygen -a -i -n || die "abuild-keygen failed"
+su -s /bin/sh build -c "PACKAGER='Universal ISO <iso@localhost>' abuild-keygen -a -n" ||
+	die "abuild-keygen failed"
+cp "$bhome"/.abuild/*.rsa.pub /etc/apk/keys/ || die "no public key made"
 
 say "getting Alpine's image scripts (aports $release-stable)"
 aports=$build/aports
@@ -46,8 +53,9 @@ rm -rf "$aports"
 git clone --quiet --depth 1 --branch "$release-stable" --filter=blob:none --sparse \
 	https://github.com/alpinelinux/aports.git "$aports"
 git -C "$aports" sparse-checkout set scripts
-mkdir -p "$HOME/.mkimage"
-cp "$here/alpine/mkimg.universal.sh" "$here/alpine/genapkovl-universal.sh" "$HOME/.mkimage/"
+mkdir -p "$bhome/.mkimage"
+cp "$here/alpine/mkimg.universal.sh" "$here/alpine/genapkovl-universal.sh" "$bhome/.mkimage/"
+chown -R build:build "$bhome/.mkimage"
 
 # The locales the live system lists: every UTF-8 locale musl-locales has.
 locales=$build/SUPPORTED
@@ -75,12 +83,20 @@ work=$build/mkimage-work
 out=$build/mkimage-out
 rm -rf "$work" "$out"
 mkdir -p "$work" "$out"
+chown build:build "$work" "$out"
+MK_SCRIPT=$aports/scripts/mkimage.sh MK_WORK=$work MK_OUT=$out MK_TAG=$release
+MK_REPOS="$mirror/v$release/main $mirror/v$release/community $mirror/edge/testing"
+export MK_SCRIPT MK_WORK MK_OUT MK_TAG MK_REPOS
 say "running mkimage"
-sh "$aports/scripts/mkimage.sh" --tag "$release" --arch x86_64 --profile universal \
-	--workdir "$work" --outdir "$out" \
-	--repository "$mirror/v$release/main" \
-	--repository "$mirror/v$release/community" \
-	--repository "$mirror/edge/testing" || die "mkimage failed"
+# busybox su keeps the environment (apart from HOME and the user names).
+# shellcheck disable=SC2016
+su -s /bin/sh build -c '
+	set -e
+	set -- --tag "$MK_TAG" --arch x86_64 --profile universal \
+		--workdir "$MK_WORK" --outdir "$MK_OUT"
+	for r in $MK_REPOS; do set -- "$@" --repository "$r"; done
+	sh "$MK_SCRIPT" "$@"
+' || die "mkimage failed"
 
 iso=$build/universal-installer.iso
 mv "$out/universal-installer.iso" "$iso"
