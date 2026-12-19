@@ -105,15 +105,19 @@ class VM:
         """Runs a shell command; returns (exit status, output). The end
         marker is typed with quotes inside, so the typed line never matches."""
         self.p.sendline(f'{cmd}; echo "@@E""ND $?"')
-        self.expect(r"@@END (\d+)\r?\n", timeout, f"'{cmd}'")
+        # The serial console ends lines with one or more \r before the \n.
+        self.expect(r"@@END (\d+)\r*\n", timeout, f"'{cmd}'")
         out = self.p.before.decode(errors="replace")
-        # Drop the echo of the typed line itself.
-        out = out.split("\n", 1)[1] if "\n" in out else ""
+        # Terminal codes (ash asks for the cursor position) and \r are noise.
+        out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out).replace("\r", "")
+        # Drop the echo of the typed line itself, up to its end marker.
+        i = out.rfind('@@E""ND $?')
+        out = out[i:].split("\n", 1)[1] if i >= 0 and "\n" in out[i:] else ""
         return int(self.p.match.group(1)), out.strip()
 
     def check(self, what, cmd, timeout=120, want=None):
         rc, out = self.sh(cmd, timeout)
-        if rc != 0 or (want is not None and not re.search(want, out)):
+        if rc != 0 or (want is not None and not re.search(want, out, re.M)):
             print(out)
             fail(f"{what}: '{cmd}' exited {rc}")
         say(f"ok: {what}")
@@ -125,7 +129,7 @@ class VM:
         self.expect(r"[Pp]assword: ", 30, "the password prompt")
         self.p.sendline(ROOT_PASSWORD)
         self.expect(r"# ", 60, "a root shell")
-        self.sh("stty cols 200 rows 50; export PS1='# '")
+        self.sh("stty cols 1000 rows 50; export PS1='# '")
 
     def stop(self, cmd, timeout=300):
         self.p.sendline(cmd)
@@ -154,7 +158,7 @@ def install(tmp, iso, disk, vars_fd):
     # the shell a moment, then start from a clean line with a sane terminal.
     time.sleep(3)
     vm.p.sendline("")
-    vm.sh("stty sane; stty cols 200 rows 50; export PS1='# '")
+    vm.sh("stty sane; stty cols 1000 rows 50; export PS1='# '")
     vm.check("the boot medium is bound", f"mountpoint {LIVE} && ls {LIVE}/apks/x86_64/APKINDEX.tar.gz")
     choices = {
         "VOID_DISK": "/dev/vda", "VOID_STRATEGY": "whole", "VOID_ESP_MIB": "512",
