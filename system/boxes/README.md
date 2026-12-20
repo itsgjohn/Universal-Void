@@ -27,7 +27,7 @@ boxes unexport <name> <app-or-command>      remove an exported app or command
 ```
 
 `enter` and `run` start in the folder you are in when the box can see it, and
-in the box's home otherwise. `upgrade` remakes the box from a freshly pulled
+in your home otherwise. `upgrade` remakes the box from a freshly pulled
 image: what was installed inside it with the package manager is gone, its
 files and layers stay. `rm` keeps a box's files in `~/.boxes/<name>` (a new
 box with that name uses them); `rm --purge` deletes them, also
@@ -35,14 +35,17 @@ later, after the box itself was removed.
 
 ## Templates
 
+Every box has your real home. Only `~/.config` and `~/.local` are its own
+(see the layers below).
+
 Root's templates are in `/etc/boxes/templates` and can't be changed by users.
 You can add your own in `~/.config/boxes/templates`, but not with the name of
 one of root's.
 
 | template | what the box gets |
 |---|---|
-| `cli` | The base image. A home of its own (`~/.boxes/<name>/home` on the host). No disks, desktop or GPU. |
-| `gui` | The Helium image. Your real home, `/media` (disks and phones), the runtime folder (Wayland, PipeWire, D-Bus), the GPU. |
+| `cli` | The base image. No disks, desktop or GPU. |
+| `gui` | The Helium image. `/media` (disks and phones), the runtime folder (Wayland, PipeWire, D-Bus), the GPU. |
 | `vm` | Everything `gui` has, plus `/dev/kvm` and the `vm` command (QEMU). |
 | `desktop` | The desktop image: what `gui` has, plus keyboards and mice, seatd, your Podman socket and the system D-Bus. The login script starts it. |
 
@@ -52,7 +55,6 @@ A template is a `<name>.box` file of `key = value` lines; `#` starts a comment.
 |---|---|---|
 | `from` | a template to start from (root's templates start only from root's) | none |
 | `image` | the image (root's `/etc/boxes/boxes.conf` can override it) | `image` in boxes.conf |
-| `home` | `real` (your home) or `private` (`~/.boxes/<name>/home`) | `private` |
 | `network` | `host`, `private` (a network for your boxes, with ports) or `none` | `host` |
 | `port` | `HOST:BOX`, only with `network = private` | none |
 | `media` | `yes`: `/media`, where disks and phones are mounted | `no` |

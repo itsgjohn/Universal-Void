@@ -3,7 +3,6 @@
 # the GPU (NVIDIA too when the host has its driver).
 # TEST-TAGS: back to :gui before merging.
 image   = ghcr.io/itsgjohn/podman-image:test-gui
-home    = real
 media   = yes
 session = yes
 gpu     = yes

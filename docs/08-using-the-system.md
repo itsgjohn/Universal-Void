@@ -25,10 +25,13 @@ boxes list              # your boxes and the shared ones
 boxes templates         # the templates you can use
 ```
 
+Every box has your real home. Only `~/.config` and `~/.local` are its own:
+its changes there sit on top of yours and the system's defaults.
+
 | Template | What the box gets |
 | --- | --- |
-| `cli` | The base image and a home of its own. No disks, screen or GPU. |
-| `gui` | Your real home, `/media`, the screen and sound, the GPU. |
+| `cli` | The base image. No disks, screen or GPU. |
+| `gui` | `/media`, the screen and sound, the GPU. |
 | `vm` | What `gui` has, plus `/dev/kvm` and the `vm` command (QEMU). |
 | `desktop` | What `gui` has, plus keyboards, mice and seatd. The login starts it. |
 

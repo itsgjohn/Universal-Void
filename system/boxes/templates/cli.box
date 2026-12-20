@@ -1,5 +1,4 @@
 # cli: a terminal box from the base image (boxes.conf's 'image').
-# Its home is its own: ~/.boxes/<name>/home on the host. Your ~/.config and
-# ~/.local come in as layers (see README.md). No disks, desktop or GPU.
-home    = private
+# Your real home, with ~/.config and ~/.local as its own layers (see
+# README.md). No disks, desktop or GPU.
 network = host

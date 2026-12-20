@@ -92,7 +92,7 @@ done
 mkdir -p "$HOME/.config/demo" "$HOME/.local/bin"
 echo mine >"$HOME/.config/demo/b"
 
-# --- a cli box: private home, layers, sudo, the tool suite -------------------
+# --- a cli box: your real home, layers, sudo, the tool suite ----------------
 check "make cli box c1" "$B" create cli c1
 check "exists c1" "$B" exists c1
 fails "exists nothing" "$B" exists no-such-box
@@ -109,8 +109,8 @@ file_is "c1: the setting lands in its own layer" "$DATA/c1/config/upper/demo/c" 
 if [ ! -e "$HOME/.config/demo/c" ]; then ok "c1: your ~/.config is untouched"; else bad "c1: wrote into your ~/.config"; fi
 if [ ! -e "$DOT/.config/demo/c" ]; then ok "c1: the dotfiles are untouched"; else bad "c1: wrote into the dotfiles"; fi
 check "c1: writes in its home" "$B" run c1 sh -c 'echo hi >"$HOME/in-c1"'
-file_is "c1: a private home lives in ~/.boxes/c1/home" "$DATA/c1/home/in-c1" hi
-if [ ! -e "$HOME/in-c1" ]; then ok "c1: your real home is untouched"; else bad "c1: wrote into your real home"; fi
+file_is "c1: its home is your real home" "$HOME/in-c1" hi
+rm -f "$HOME/in-c1"
 expect "c1: fonts are mounted read-only" ro "$B" run c1 sh -c 'grep " /usr/local/share/fonts " /proc/self/mounts'
 expect "c1: runs in the folder you are in" /tmp sh -c "cd /tmp && $B run c1 pwd"
 code=0
@@ -172,14 +172,14 @@ lacks "md1: no /dev/input" /dev/input "$B" run md1 sh -c 'grep " /dev/input" /pr
 printf '%s\n' 'from = cli' 'input = yes' 'seat = yes' >"$T/sneaky.box"
 expect "input in a template of yours is ignored" "works only in root's templates" "$B" create sneaky sk1
 lacks "sk1: no /dev/input" /dev/input "$B" run sk1 sh -c 'grep " /dev/input" /proc/self/mounts'
-printf '%s\n' 'home = real' >"$T/cli.box"
+printf '%s\n' 'network = none' >"$T/cli.box"
 expect "your cli.box can't replace root's" "unused" "$B" templates
 rm -f "$T/cli.box"
 
 # --- the tool suite on other distributions ------------------------------------
 for img in debian:bookworm-slim fedora:latest archlinux:latest alpine:latest; do
     n=$(echo "$img" | sed 's/[:.]/-/g')
-    printf '%s\n' "image = docker.io/library/$img" 'home = private' 'network = host' >"$T/$n.box"
+    printf '%s\n' "image = docker.io/library/$img" 'network = host' >"$T/$n.box"
     check "$img: make a box with the suite" "$B" create "$n" "s-$n"
     expect "$img: the box has the suite" ok suite "s-$n"
 done

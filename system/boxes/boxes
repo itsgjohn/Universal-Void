@@ -187,7 +187,7 @@ owner_uid() { ls -ln "$1" | awk '{ print $3 }'; }
 # ------------------------------------------------------------ templates
 
 reset_template() {
-  T_image='' T_home=private T_network=host T_media=no T_session=no T_gpu=no T_suite=yes T_defaults=yes
+  T_image='' T_network=host T_media=no T_session=no T_gpu=no T_suite=yes T_defaults=yes
   T_input=no T_seat=no T_podman=no T_sysbus=no
   T_mounts='' T_devices='' T_ports='' T_envs='' T_pass='' T_helpers='' T_desk_keys=''
 }
@@ -235,9 +235,6 @@ parse_template() {
         T_desk_keys="$T_desk_keys $KEY"
         eval "T_$KEY=\$REPLY" ;;
       image)   T_image=$_pt_v ;;
-      home)
-        case $_pt_v in real|private) T_home=$_pt_v ;;
-          *) die "$_pt_at: home should be real or private" ;; esac ;;
       network)
         case $_pt_v in host|private|none) T_network=$_pt_v ;;
           *) die "$_pt_at: network should be host, private or none" ;; esac ;;
@@ -541,10 +538,8 @@ build_flags() {
   if [ -d /usr/share/fonts ]; then add -v /usr/share/fonts:/usr/local/share/fonts:ro; fi
   if [ -d /usr/share/icons ]; then add -v /usr/share/icons:/usr/local/share/icons:ro; fi
 
-  case $T_home in
-    real)    add -v "$HOME:$HOME" ;;
-    private) mkdir -p "$_bf_d/home"; add -v "$_bf_d/home:$HOME" ;;
-  esac
+  # every box has your real home; only ~/.config and ~/.local are its own
+  add -v "$HOME:$HOME"
   add -v "$_bf_d/config/merged:$HOME/.config" -v "$_bf_d/local/merged:$HOME/.local"
 
   _bf_ports=$T_ports$(cat "$_bf_d/ports" 2>/dev/null || true)

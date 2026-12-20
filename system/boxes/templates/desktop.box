@@ -3,7 +3,6 @@
 # input, seat and podman work only in root's templates (this folder).
 # TEST-TAGS: back to :desktop before merging.
 image   = ghcr.io/itsgjohn/podman-image:test-desktop
-home    = real
 media   = yes
 session = yes
 gpu     = yes
