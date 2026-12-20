@@ -110,7 +110,6 @@ if [ ! -e "$HOME/.config/demo/c" ]; then ok "c1: your ~/.config is untouched"; e
 if [ ! -e "$DOT/.config/demo/c" ]; then ok "c1: the dotfiles are untouched"; else bad "c1: wrote into the dotfiles"; fi
 check "c1: writes in its home" "$B" run c1 sh -c 'echo hi >"$HOME/in-c1"'
 file_is "c1: its home is your real home" "$HOME/in-c1" hi
-rm -f "$HOME/in-c1"
 expect "c1: fonts are mounted read-only" ro "$B" run c1 sh -c 'grep " /usr/local/share/fonts " /proc/self/mounts'
 expect "c1: runs in the folder you are in" /tmp sh -c "cd /tmp && $B run c1 pwd"
 code=0
@@ -135,7 +134,8 @@ if [ ! -e "$HOME/.local/bin/rg" ]; then ok "unexport removed ~/.local/bin/rg"; e
 # --- upgrade keeps the box's files --------------------------------------------
 check "upgrade c1" "$B" upgrade c1
 expect "c1 keeps its settings after upgrade" box "$B" run c1 cat "$HOME/.config/demo/c"
-expect "c1 keeps its home after upgrade" hi "$B" run c1 cat "$HOME/in-c1"
+expect "c1 still has your home after upgrade" hi "$B" run c1 cat "$HOME/in-c1"
+rm -f "$HOME/in-c1"
 
 # --- gui and vm ---------------------------------------------------------------
 check "make gui box g1" "$B" gui g1
