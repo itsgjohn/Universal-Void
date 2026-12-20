@@ -26,9 +26,8 @@ These are things not done or not tested yet.
 
 ## Smaller things
 
-- The installer still calls the system "Void" on its screens (the product
-  name and the big welcome letters), and its program is `void-installer`. See
-  "The product name" in [04-easy-changes.md](04-easy-changes.md).
+- The installer's screens say "Alpine", but its program is still called
+  `void-installer`, and its settings still start with `VOID_`.
 - The ISO's offline copy of the dotfiles is taken from the dotfiles
   repository's default branch.
 - On the plain Linux console, only part of the big welcome logo shows (its dim

@@ -1,4 +1,4 @@
-// Void installer: a full-screen TUI that collects the install choices and hands
+// The installer: a full-screen TUI that collects the install choices and hands
 // them to void-install-backend. Ported from installer-tui/ (Go), a fork of
 // Ryoku's installer front-end (see NOTICE).
 //

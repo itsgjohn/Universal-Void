@@ -19,13 +19,13 @@ pub fn gradStep(i: i64, n: i64) ui.Rgb {
 }
 
 const small_rows = [_][]const u8{
-    "█ █ █▀█ ▀█▀ █▀▄",
-    "▀▄▀ █ █  █  █ █",
-    " ▀  ▀▀▀ ▀▀▀ ▀▀ ",
+    "█▀█ █   █▀█ ▀█▀ █▀▄ █▀▀",
+    "█▀█ █   █▀▀  █  █ █ █▀▀",
+    "▀ ▀ ▀▀▀ ▀   ▀▀▀ ▀ ▀ ▀▀▀",
 };
-pub const small_w = 15;
+pub const small_w = 23;
 
-/// The wordmark for consoles without block glyphs: "V O I D".
+/// The wordmark for consoles without block glyphs: "A L P I N E".
 const spaced_name = blk: {
     var out: [ui.product_name.len * 2 - 1]u8 = undefined;
     for (ui.product_name, 0..) |ch, i| {
@@ -64,10 +64,12 @@ pub fn smallBanner(phase: i64) []const []const u8 {
 }
 
 const big_letters = [_][5][]const u8{
-    .{ "█   █", "█   █", "█   █", " █ █ ", "  █  " },
-    .{ "█████", "█   █", "█   █", "█   █", "█████" },
+    .{ " ███ ", "█   █", "█████", "█   █", "█   █" },
+    .{ "█    ", "█    ", "█    ", "█    ", "█████" },
+    .{ "████ ", "█   █", "████ ", "█    ", "█    " },
     .{ "█████", "  █  ", "  █  ", "  █  ", "█████" },
-    .{ "████ ", "█   █", "█   █", "█   █", "████ " },
+    .{ "█   █", "██  █", "█ █ █", "█  ██", "█   █" },
+    .{ "█████", "█    ", "████ ", "█    ", "█████" },
 };
 
 const big_rows = blk: {

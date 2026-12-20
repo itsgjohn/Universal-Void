@@ -179,7 +179,7 @@ def boot(iso, tmp):
     s = SCREEN = Screen(vm)
     try:
         # The intro animation ends on a key; then the welcome box.
-        if not s.wait("Thank you for installing Void", 600, poke="x"):
+        if not s.wait("Thank you for installing Alpine", 600, poke="x"):
             fail("the installer's welcome screen never showed")
         say("welcome screen")
         s.pump(3)

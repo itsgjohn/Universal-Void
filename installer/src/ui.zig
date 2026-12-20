@@ -13,7 +13,7 @@ pub const Pos = style.Pos;
 
 /// The one place the product is named. The block-art wordmarks below spell it
 /// too and have to be redrawn if it changes.
-pub const product_name = "Void";
+pub const product_name = "Alpine";
 
 // ───────────────────────── palette ─────────────────────────
 pub const c_bg = style.rgb(0x060607);

@@ -88,10 +88,11 @@ do.
 
 ### The product name shown in the installer
 
-**File:** `installer/src/ui.zig:16`: `pub const product_name = "Void";`
+**File:** `installer/src/ui.zig:16`: `pub const product_name = "Alpine";`
 
-The big block letters on the welcome screen are drawn by hand in
-`installer/src/banner.zig`, so they still say "Void" until you redraw them.
+The block letters at the top of each screen are drawn by hand in
+`installer/src/banner.zig` (a big set for the welcome screen, a small set for
+the rest), so redraw them too.
 Run the tests afterwards. Some will fail because the screens changed, so
 update the saved screens with
 `VOID_UPDATE_GOLDEN=1 zig build test --cache-dir /tmp/zig-cache`.

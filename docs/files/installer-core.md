@@ -78,7 +78,7 @@ saying what it does: read that first.
 
 ### `banner.zig`
 - **What:** Zig.
-- **Does:** The big block-letter "Void" logo and its colour gradient on the
+- **Does:** The block-letter "Alpine" logos (big and small) and its colour gradient on the
   welcome screen.
 - **Related:** `ui.zig`.
 - **Easy change:** The letters are drawn by hand as text. Redraw them if you
