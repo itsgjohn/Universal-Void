@@ -150,3 +150,29 @@ they are for your own apps, not a sandbox for untrusted ones.
 With `gpu = yes`, when the host has the NVIDIA driver loaded, the box gets
 its devices and libraries (or the CDI spec, when nvidia-container-toolkit made
 one). Nothing happens on computers without it.
+
+## The GPU in virtual machines
+
+`vm` boxes have the GPU (they take everything from `gui`). `vm start` uses it
+for the guest's screen: QEMU's `virtio-vga-gl` with an OpenGL window (virgl),
+so the guest's OpenGL is drawn by your real GPU. It does this when the box can
+open a render node (`/dev/dri/renderD*`) and QEMU has `virtio-vga-gl`.
+Otherwise, and when QEMU stops at start with it, the guest gets the plain
+`virtio-vga` screen drawn on the CPU, and `vm start` says so.
+
+| `vm start` | |
+|---|---|
+| `--gpu auto` (default; or `VM_GPU=auto`) | the GPU when it works, the CPU otherwise |
+| `--gpu on` | the GPU, or an error |
+| `--gpu off` | always the CPU |
+| `--headless` | no window, so no GPU |
+
+The guest needs the virtio-gpu driver (Linux has it; Windows needs a
+virtio-gpu 3D driver, and gets the plain screen without one). Give 3D only to
+guests you trust: QEMU warns that it widens what a guest can reach.
+
+With NVIDIA's own driver, virgl is not supported by NVIDIA: QEMU often stops
+at start with `eglInitialize failed`, and then `vm start` falls back to the
+CPU. Where it does start, people report drawing errors with some driver
+releases; use `--gpu off` if you see them.
+

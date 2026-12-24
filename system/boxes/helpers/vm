@@ -3,7 +3,7 @@
 #
 # Usage:
 #   vm create <name> [--disk 40G] [--ram 4G] [--cpus 4] [--bios]
-#   vm start <name> [--iso FILE] [--headless] [--display gtk|sdl]
+#   vm start <name> [--iso FILE] [--headless] [--display gtk|sdl] [--gpu auto|on|off]
 #   vm list
 #   vm stop <name> [--force]
 #   vm rm <name> [-y]
@@ -17,6 +17,11 @@
 # internet, and port 22 in the guest is on 127.0.0.1:<ssh port> here.
 # `vm start` opens a window on your Wayland desktop; --headless runs it
 # without one, so you reach it over SSH.
+# In a window the guest gets a virtual GPU drawn by your real one (virgl:
+# virtio-vga-gl with an OpenGL display) when this box can use the GPU.
+# --gpu auto (the default, or VM_GPU) falls back to drawing on the CPU when
+# it can't, or when QEMU stops at start with it; --gpu on insists, --gpu off
+# never tries. The guest needs its virtio-gpu driver (Linux has it) to use it.
 
 set -eu
 
@@ -144,6 +149,35 @@ vm_create() {
   echo "install it with: vm start $_n --iso <installer.iso>"
 }
 
+# gl_usable: true if this box can give a guest a GPU-backed screen: a render
+# node it may open, and a QEMU with virtio-vga-gl.
+gl_usable() {
+  _gu=no
+  # shellcheck disable=SC2086 # VM_RENDER_NODES (tests) may be a pattern
+  for _gu_n in ${VM_RENDER_NODES:-/dev/dri/renderD*}; do
+    if [ -c "$_gu_n" ] && [ -r "$_gu_n" ] && [ -w "$_gu_n" ]; then _gu=yes; break; fi
+  done
+  [ "$_gu" = yes ] || return 1
+  "$QEMU" -device help 2>/dev/null | grep -q '"virtio-vga-gl"'
+}
+
+# launch <dir> <qemu args...>: starts QEMU in the background; true once it
+# runs, false (with its log left in <dir>/qemu.log) if it stopped
+launch() {
+  _l_d=$1; shift
+  rm -f "$_l_d/pid" "$_l_d/qmp.sock"
+  setsid "$QEMU" "$@" </dev/null >"$_l_d/qemu.log" 2>&1 &
+  _l_pid=$!
+  _i=0
+  while [ "$_i" -lt 30 ]; do
+    if running "$_l_d" && [ -S "$_l_d/qmp.sock" ]; then break; fi
+    if ! kill -0 "$_l_pid" 2>/dev/null; then break; fi
+    sleep 0.2 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  running "$_l_d"
+}
+
 pick_display() { # [wanted] -> REPLY
   _pd_list=$("$QEMU" -display help 2>/dev/null || true)
   for _pd in ${1:-${VM_DISPLAY:-gtk sdl}}; do
@@ -153,17 +187,19 @@ pick_display() { # [wanted] -> REPLY
 }
 
 vm_start() {
-  [ $# -ge 1 ] || die "usage: vm start <name> [--iso FILE] [--headless] [--display gtk|sdl]"
+  [ $# -ge 1 ] || die "usage: vm start <name> [--iso FILE] [--headless] [--display gtk|sdl] [--gpu auto|on|off]"
   vm_dir "$1"; _d=$REPLY _n=$1; shift
-  _iso='' _headless=no _want=''
+  _iso='' _headless=no _want='' _gpu=${VM_GPU:-auto}
   while [ $# -gt 0 ]; do
     case $1 in
       --iso)      [ $# -ge 2 ] || die "--iso needs a file"; _iso=$2; shift 2 ;;
       --headless) _headless=yes; shift ;;
       --display)  [ $# -ge 2 ] || die "--display needs gtk or sdl"; _want=$2; shift 2 ;;
+      --gpu)      [ $# -ge 2 ] || die "--gpu needs auto, on or off"; _gpu=$2; shift 2 ;;
       *) die "unknown option '$1'" ;;
     esac
   done
+  case $_gpu in auto|on|off) ;; *) die "--gpu should be auto, on or off" ;; esac
   have "$QEMU" || die "$QEMU is not installed in this box"
   if running "$_d"; then die "'$_n' is already running"; fi
   if [ -n "$_iso" ]; then
@@ -204,28 +240,40 @@ vm_start() {
     set -- "$@" -drive "if=none,id=cd,media=cdrom,readonly=on,file=$(qpath "$_iso")" \
       -device ide-cd,drive=cd,bus=ide.0,bootindex=0
   fi
+  _gl=no
   if [ "$_headless" = yes ]; then
     set -- "$@" -display none -device virtio-vga
+    [ "$_gpu" != on ] || warn "--headless has no window to draw in, so the GPU is not used"
   else
     [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] \
       || die "no desktop session here for a window; use: vm start $_n --headless"
     pick_display "$_want" || die "QEMU here has no ${_want:-gtk or sdl} display; use --headless"
-    set -- "$@" -display "$REPLY" -device virtio-vga
+    _disp=$REPLY
     if [ -n "${WAYLAND_DISPLAY:-}" ]; then
       GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland
       export GDK_BACKEND SDL_VIDEODRIVER
     fi
+    case $_gpu in
+      on)   gl_usable || die "this box can't give '$_n' the GPU (no usable /dev/dri/renderD* or no virtio-vga-gl in QEMU); try --gpu off"
+            _gl=yes ;;
+      auto) if gl_usable; then _gl=yes; fi ;;
+    esac
   fi
 
-  rm -f "$_d/pid" "$_d/qmp.sock"
-  setsid "$QEMU" "$@" </dev/null >"$_d/qemu.log" 2>&1 &
-  _i=0
-  while [ "$_i" -lt 30 ]; do
-    if running "$_d" && [ -S "$_d/qmp.sock" ]; then break; fi
-    if ! kill -0 "$!" 2>/dev/null; then break; fi
-    sleep 0.2 2>/dev/null || sleep 1
-    _i=$((_i + 1))
-  done
+  if [ "$_gl" = yes ]; then
+    if launch "$_d" "$@" -display "$_disp,gl=on" -vga none -device virtio-vga-gl; then
+      echo "'$_n' draws with the GPU"
+    elif [ "$_gpu" = auto ]; then
+      warn "'$_n' did not start with the GPU, so it draws on the CPU. QEMU said:"
+      tail -n 5 "$_d/qemu.log" >&2
+      _gl=no
+    fi
+  fi
+  if [ "$_gl" = no ] && [ "$_headless" = no ]; then
+    launch "$_d" "$@" -display "$_disp" -device virtio-vga || true
+  elif [ "$_headless" = yes ]; then
+    launch "$_d" "$@" || true
+  fi
   if ! running "$_d"; then
     echo "vm: '$_n' did not start. The end of $_d/qemu.log:" >&2
     tail -n 15 "$_d/qemu.log" >&2

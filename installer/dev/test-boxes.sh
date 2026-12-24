@@ -8,6 +8,8 @@
 #   BOXES        the boxes command (default: boxes)
 #   TEST_SHARED  1 to test shared boxes (you must be in the boxes group)
 #   TEST_KVM     1 to expect /dev/kvm in the vm box
+#   TEST_DRI     1 to expect /dev/dri/renderD128 (a GPU render node) in the
+#                gui and vm boxes
 # The commands run inside boxes are quoted on purpose: they expand there.
 # shellcheck disable=SC2016
 set -u
@@ -148,6 +150,20 @@ if [ "${TEST_KVM:-0}" = 1 ]; then
     check "v1: has /dev/kvm" "$B" run v1 test -c /dev/kvm
 fi
 check "v1: vm list works" "$B" run v1 vm list
+check "v1: QEMU has the GPU-backed screen (virtio-vga-gl)" "$B" run v1 sh -c 'qemu-system-x86_64 -device help | grep -q "\"virtio-vga-gl\""'
+check "v1: QEMU has the OpenGL display" "$B" run v1 sh -c 'ls /usr/lib64/qemu/ui-opengl.so'
+if [ "${TEST_DRI:-0}" = 1 ]; then
+    check "g1: has the GPU (/dev/dri/renderD128)" "$B" run g1 test -c /dev/dri/renderD128
+    check "v1: has the GPU (/dev/dri/renderD128, from gui)" "$B" run v1 test -c /dev/dri/renderD128
+    check "c1 (cli) has no GPU" "$B" run c1 sh -c '! test -e /dev/dri'
+    # Real QEMU, a render node but no working GPU or screen: the GPU try
+    # fails at start, vm says so and tries the CPU-drawn screen.
+    check "v1: make a vm" "$B" run v1 vm create gt --disk 1G
+    expect "v1: vm falls back when the GPU can't start" "did not start with the GPU" \
+        "$B" run v1 env WAYLAND_DISPLAY=none-here vm start gt
+    lacks "v1: --gpu off doesn't try the GPU" "GPU" "$B" run v1 env WAYLAND_DISPLAY=none-here vm start gt --gpu off
+    "$B" run v1 vm stop gt >/dev/null 2>&1 || true
+fi
 
 # --- boxes from inside a box --------------------------------------------------
 check "start the helpers" "$B" start

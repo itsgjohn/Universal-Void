@@ -19,6 +19,10 @@ These are things not done or not tested yet.
   the installer, NVIDIA graphics (the driver is mounted into boxes when the
   host has it) and drives and phones under `/media` are the most likely
   trouble spots.
+- **The GPU in virtual machines:** `vm start` gives a guest a GPU-drawn
+  screen (virtio-vga-gl) when it can and falls back to the CPU when QEMU
+  stops; only the fallback was tested (GitHub has no GPU). With NVIDIA's own
+  driver it often falls back, or draws with errors.
 - **The desktop box on a real screen:** seatd, keyboards and mice, and a
   compositor you install in it.
 - **An install with internet:** cloning the dotfiles, copying the Wi-Fi

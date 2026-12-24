@@ -42,6 +42,10 @@ that every account reads. The full list of commands and template keys is in
 `/usr/local/share/boxes/README.md` (in this repository:
 `system/boxes/README.md`).
 
+In a `vm` box, `vm start <name>` opens the VM in a window and draws its screen
+with your GPU when it can, and on the CPU when it can't (`--gpu off` always
+uses the CPU).
+
 Root's settings are in `/etc/boxes/boxes.conf` (the image each template uses).
 You can add templates of your own in `~/.config/boxes/templates`.
 
