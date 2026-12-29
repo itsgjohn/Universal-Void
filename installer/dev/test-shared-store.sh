@@ -63,5 +63,13 @@ check "c1: sudo dnf install a package" as_user "boxes run c1 sudo dnf install -y
 check "c1: the package runs" as_user "boxes run c1 tree --version"
 check "c1: you are still you" as_user "boxes run c1 id -un | grep -x tess"
 
+if [ -n "${STORE_FORCE_MASK:-}" ]; then   # probe: TODO remove
+    apk add -q attr >/dev/null
+    f=$(find /usr/lib/containers/storage/overlay -path '*/diff/usr/bin/sudo' | head -n 1)
+    echo "probe: $f"; ls -ln "$f"; getfattr -d -m - "$f"
+    as_user "boxes run c1 stat -c '%u %g %a' /usr/bin/sudo /etc"
+    as_user "podman unshare cat /proc/self/mountinfo" | grep -i fuse | head -n 3
+    pgrep -a fuse-overlayfs | head -n 3
+fi
 echo "passed $passed, failed $failed"
 [ "$failed" = 0 ]
