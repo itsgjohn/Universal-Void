@@ -21,6 +21,10 @@ if ! grep -q '^boxes:' "$T/etc/passwd"; then
 fi
 chmod 0750 "$T/var/lib/boxes"
 add_subids "$T" boxes
+# Every account is in boxes: useradd adds new ones to it, and so does
+# /etc/local.d/boxes-users.start at boot (for accounts made with adduser).
+mkdir -p "$T/etc/default"
+set_line "$T/etc/default/useradd" GROUPS GROUPS=boxes
 
 # existing_groups <comma list>: the groups that exist in the new system.
 existing_groups() (

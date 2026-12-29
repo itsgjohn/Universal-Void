@@ -39,7 +39,7 @@ fi
 cat /etc/containers/storage.conf
 
 install -m 0755 "$src/system/files/usr/libexec/boxes/load-image" /usr/local/sbin/load-image
-check "load the images into the shared store" load-image "$images"
+check "load the images into the shared store" /usr/local/sbin/load-image "$images"
 sh "$src/system/boxes/install.sh" >/dev/null || exit 1
 first=$(awk 'NR == 1 { print $2 }' "$images/refs")
 printf 'image = %s\n' "$first" >/etc/boxes/boxes.conf

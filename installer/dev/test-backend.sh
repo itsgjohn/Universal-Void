@@ -237,9 +237,9 @@ same "subgid: a missing file starts at 100000" "$tmp/sub/etc/subgid" 'g:100000:6
 run groups_for -- admin devices,audio
 is "groups: an administrator" wheel,boxes,video,input,seat,storage,cdrom,netdev,audio
 run groups_for -- standard virtualization
-is "groups: virtualization adds kvm" kvm
+is "groups: virtualization adds kvm" boxes,kvm
 run groups_for -- standard containers
-is "groups: containers adds no group"
+is "groups: everyone is in boxes" boxes
 run groups_for -- standard root
 refused "groups: an unknown permission is refused" 'unknown permission: root'
 

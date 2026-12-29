@@ -173,7 +173,8 @@ check_value() {
 exec_files() {
 	echo etc/init.d/zram etc/init.d/media etc/init.d/automount etc/init.d/boxes-load \
 		usr/libexec/universal/automount usr/libexec/boxes/load-image \
-		etc/apk/commit_hooks.d/snap.pre-commit etc/grub.d/41_snapshots etc/local.d/snap.start
+		etc/apk/commit_hooks.d/snap.pre-commit etc/grub.d/41_snapshots etc/local.d/snap.start \
+		etc/local.d/boxes-users.start
 }
 
 # lang_profile: /etc/profile.d/00-lang.sh, the system language (musl has no
@@ -272,12 +273,14 @@ add_shell() {
 # Roles: admin (adds wheel, for doas) or standard. Permissions (comma list):
 # devices (graphics, input, the seat, drives and phones under /media; the
 # desktop box needs it), audio, virtualization, containers (subuid ranges, no
-# group). Administrators are also in boxes, for the shared boxes; others are
-# added later with `doas adduser NAME boxes`.
+# group). Everyone is in boxes, for the shared boxes; accounts made later get
+# it from useradd's defaults or, at the next boot, from
+# /etc/local.d/boxes-users.start.
 groups_for() (
 	groups=
 	add() { groups="$groups${groups:+,}$1"; }
-	[ "$1" = admin ] && add wheel,boxes
+	[ "$1" = admin ] && add wheel
+	add boxes
 	IFS=,
 	for perm in $2; do
 		case $perm in

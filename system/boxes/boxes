@@ -679,7 +679,11 @@ create_box() {
     podman rm -f "$_cb_n" >/dev/null 2>&1 || true
     die "setting up '$_cb_n' failed, so it was removed"
   fi
-  note "'$_cb_n' is ready: boxes enter $_cb_n"
+  if is_shared_user; then
+    note "'$_cb_n' is ready, shared with everyone in the boxes group: boxes enter $_cb_n"
+  else
+    note "'$_cb_n' is ready, and it is yours only: boxes enter $_cb_n"
+  fi
 }
 
 # exec_env <box>: -e flags for what the box should see from your session
@@ -994,9 +998,11 @@ create_cmd() {
     esac
   done
 
-  # shared or yours? asked when it could be either
+  # shared or yours? asked when it could be either; the desktop box is
+  # always yours
+  if [ -z "$_cc_share" ] && [ "$_cc_t" = desktop ]; then _cc_share=no; fi
   if [ -z "$_cc_share" ] && can_share && [ -t 0 ] && [ -t 1 ]; then
-    printf 'Share %s with the boxes group (run by the boxes account)? [y/N] ' "$_cc_n"
+    printf "Make '%s' a shared box, which everyone in the boxes group can use? [y/N] " "$_cc_n"
     read -r _cc_ans || _cc_ans=
     case $_cc_ans in [Yy]*) _cc_share=yes ;; *) _cc_share=no ;; esac
   fi

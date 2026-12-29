@@ -1,0 +1,24 @@
+#!/bin/sh
+# At every boot: every person's account is in the boxes group (for the shared
+# boxes) and has subordinate IDs (for rootless Podman), also accounts made
+# after the install with adduser, which does neither. A person's account is
+# one with a UID from 1000 to 59999 and a login shell.
+[ -f /etc/group ] && grep -q '^boxes:' /etc/group || exit 0
+
+# next_subid FILE: the first ID after every range in FILE (from 100000).
+next_subid() {
+	awk -F: 'BEGIN { n = 100000 } NF >= 3 { e = $2 + $3; if (e > n) n = e } END { print n }' "$1"
+}
+
+while IFS=: read -r name _ uid _ _ _ shell; do
+	case $uid in '' | *[!0-9]*) continue ;; esac
+	if [ "$uid" -lt 1000 ] || [ "$uid" -ge 60000 ]; then continue; fi
+	case $shell in */nologin | */false | '') continue ;; esac
+	if ! id -nG "$name" 2>/dev/null | tr ' ' '\n' | grep -qx boxes; then
+		addgroup "$name" boxes && echo "boxes-users: $name is now in the boxes group"
+	fi
+	for f in /etc/subuid /etc/subgid; do
+		touch "$f"
+		grep -q "^$name:" "$f" || echo "$name:$(next_subid "$f"):65536" >>"$f"
+	done
+done </etc/passwd

@@ -14,7 +14,7 @@ case $_dt_tty in
 		[ ! -e "$HOME/.config/boxes/no-desktop" ] &&
 		command -v boxes >/dev/null 2>&1; then
 		boxes start || echo "boxes start failed; see the messages above."
-		if boxes exists desktop || boxes create desktop desktop; then
+		if boxes exists desktop || boxes create desktop desktop --mine; then
 			boxes enter desktop || echo "The desktop box could not be entered; this is the host shell."
 		else
 			echo "The desktop box could not be made; this is the host shell."
