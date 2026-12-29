@@ -212,6 +212,22 @@ def check_installed(tmp, disk, vars_fd):
                  600, want=r"^ran$")
     vm.check("a network connection (NetworkManager, DHCP)",
              "for i in $(seq 60); do ip -4 route | grep -q default && break; sleep 1; done; ip -4 route | grep default")
+    # Boxes from the shared store, as the administrator: sudo works, and a
+    # package installs (from Fedora's mirrors). The desktop box is made with
+    # no question asked (this console is a terminal, so a question would
+    # wait here), and says whose it is.
+    vm.check(f"{USER} is in the boxes group", f"id -nG {USER}", want=r"\bboxes\b")
+    if images.split():
+        u = f"su -l {USER} -c"
+        vm.check("make a cli box", f"{u} 'boxes create cli e2e --mine'", 900, want=r"yours only")
+        vm.check("sudo works in the cli box", f"{u} 'boxes run e2e sudo -n true'")
+        vm.check("sudo dnf installs a package in the cli box",
+                 f"{u} 'boxes run e2e sudo dnf install -y -q --setopt=install_weak_deps=False tree'", 900)
+        vm.check("the package runs", f"{u} 'boxes run e2e tree --version'")
+        vm.check("make a shared cli box", f"{u} 'boxes create cli e2es --shared'", 900, want=r"shared with everyone")
+        vm.check("sudo works in the shared box", f"{u} 'boxes run e2es sudo -n true'")
+        vm.check("make the desktop box, with no question", f"{u} 'boxes create desktop desktop'", 900, want=r"yours only")
+        vm.check("sudo works in the desktop box", f"{u} 'boxes run desktop sudo -n true'")
     vm.check("apk adds a package from Alpine's repositories", "apk add --no-progress tree", 600)
     vm.check("apk took a snapshot first", "snap list", want=r"apk: ")
     vm.check("the GRUB menu lists snapshot 2", "grep -c '@snapshots/2/snapshot' /boot/grub/grub.cfg")

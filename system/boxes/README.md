@@ -114,8 +114,16 @@ skipped. `--suite=no` or `suite = no` makes the box from the plain image.
 
 ## Shared boxes
 
-Members of the `boxes` group can make a box with `--shared` (they are asked
-when they give neither `--shared` nor `--mine`). A shared box belongs to the
+Every account is in the `boxes` group: the installer puts everyone it makes
+there, `useradd` adds new accounts to it (`/etc/default/useradd`), and at boot
+`/etc/local.d/boxes-users.start` adds any account that is missing (uid 1000 and
+up, with a login shell) and gives it subuid and subgid ranges.
+
+Members can make a box with `--shared` (they are asked when they give neither
+`--shared` nor `--mine`; never for the desktop box, which is always yours).
+When a box is ready, `boxes create` says whose it is: "'NAME' is ready, and it
+is yours only" or "'NAME' is ready, shared with everyone in the boxes group".
+A shared box belongs to the
 `boxes` account: every member can enter it, run in it, stop, upgrade and
 remove it, and `boxes list` shows it as shared. Its home is `/var/lib/boxes`,
 not yours, and it gets no desktop sockets, so the desktop box can't be shared.
@@ -126,7 +134,10 @@ that account.
 
 Images are kept once, read-only, in `/usr/lib/containers/storage`
 (`additionalimagestores` in `/etc/containers/storage.conf`); every account
-reads them from there. The installer puts the base and desktop images there;
+reads them from there. Root owns those files, and root isn't mapped in your
+boxes, so the store keeps each file's real owner and mode in an xattr
+(`force_mask = "shared"`, read through fuse-overlayfs): in a box, `sudo` is
+root's and setuid, and `sudo dnf install` works. The installer puts the base and desktop images there;
 the others are pulled into your own store when first used. Root picks the
 images in `/etc/boxes/boxes.conf`:
 

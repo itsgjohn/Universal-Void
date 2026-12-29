@@ -82,7 +82,9 @@ default)
 own)
 	if [ "${VOID_ONLINE:-0}" = 1 ]; then
 		cp -L /etc/resolv.conf "$T/etc/resolv.conf" 2>/dev/null || true
-		if in_target podman --root "$BOXES_STORE" pull "$img"; then
+		# force_mask as load-image does it, so sudo works in the boxes.
+		if in_target podman --root "$BOXES_STORE" --storage-opt "overlay.mount_program=$FUSE_OVERLAYFS" \
+			--storage-opt "overlay.force_mask=$FORCE_MASK" pull "$img"; then
 			in_target sh -c "chmod a+rx $BOXES_STORE; find $BOXES_STORE -maxdepth 3 -type d -exec chmod a+rx {} +"
 			say "image pulled: $img"
 		else

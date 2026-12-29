@@ -337,6 +337,8 @@ BOXES_DEFAULT_IMAGE=ghcr.io/itsgjohn/podman-image:test
 # The image store every account's Podman reads, read-only, besides its own.
 BOXES_STORE=/usr/lib/containers/storage
 FUSE_OVERLAYFS=/usr/bin/fuse-overlayfs
+# The shared store keeps owners and modes in an xattr (see storage_conf_store).
+FORCE_MASK=shared
 
 # check_image <name>: fails unless name is a plain image name (it is written
 # into /etc/boxes/boxes.conf). Mirrors invalid in src/screens/boxes.zig.
@@ -367,24 +369,27 @@ boxes_conf() {
 }
 
 # storage_conf_store <file> <store>: makes containers-storage.conf(5) FILE
-# list STORE as its only additional image store, and mount images with
-# fuse-overlayfs, keeping the rest. A missing file is created with the
-# overlay driver.
+# list STORE as its only additional image store, mount images with
+# fuse-overlayfs and keep files' owners and modes in an xattr (force_mask),
+# keeping the rest. A missing file is created with the overlay driver.
 #
-# Why fuse-overlayfs: root owns the files in the shared store, and root is not
-# mapped in a rootless user's namespace. The kernel's overlayfs then refuses
-# to copy such a folder up (Podman fails with "creating /etc/mtab symlink:
-# permission denied"); fuse-overlayfs copies it up as the user.
+# Why: root owns the files in the shared store, and root is not mapped in a
+# rootless user's namespace, so in a box every image file would belong to
+# nobody: sudo can't run, and the kernel's overlayfs refuses to copy such a
+# folder up ("creating /etc/mtab symlink: permission denied"). With
+# force_mask = "shared", load-image stores each file as root:root 0755 (no
+# setuid on disk) with its real owner and mode in user.containers.override_stat,
+# and fuse-overlayfs shows a box that owner and mode, mapped into the box.
 storage_conf_store() {
 	if [ ! -s "$1" ]; then
 		printf '%s\n' '[storage]' 'driver = "overlay"' '' '[storage.options]' \
 			"additionalimagestores = [\"$2\"]" '' '[storage.options.overlay]' \
-			"mount_program = \"$FUSE_OVERLAYFS\"" >"$1"
+			"mount_program = \"$FUSE_OVERLAYFS\"" "force_mask = \"$FORCE_MASK\"" >"$1"
 		return 0
 	fi
-	awk -v s="$2" -v m="$FUSE_OVERLAYFS" '
+	awk -v s="$2" -v m="$FUSE_OVERLAYFS" -v f="$FORCE_MASK" '
 		function line() { return "additionalimagestores = [\"" s "\"]" }
-		function mline() { return "mount_program = \"" m "\"" }
+		function mline() { return "mount_program = \"" m "\"\nforce_mask = \"" f "\"" }
 		# A multi-line list: drop its remaining lines.
 		skip { if ($0 ~ /\]/) skip = 0; next }
 		/^[[:space:]]*additionalimagestores[[:space:]]*=/ {
@@ -393,7 +398,7 @@ storage_conf_store() {
 			if ($0 !~ /\]/) skip = 1
 			next
 		}
-		/^[[:space:]]*mount_program[[:space:]]*=/ {
+		/^[[:space:]]*(mount_program|force_mask)[[:space:]]*=/ {
 			if (!mdone) print mline()
 			mdone = 1
 			next

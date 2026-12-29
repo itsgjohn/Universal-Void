@@ -36,9 +36,11 @@ its changes there sit on top of yours and the system's defaults.
 | `desktop` | What `gui` has, plus keyboards, mice and seatd. The login starts it. |
 
 A box can be **yours** (the default) or **shared** (`--shared`): shared boxes
-run as the `boxes` account, and every member of the `boxes` group can use
-them. The images live in one read-only store, `/usr/lib/containers/storage`,
-that every account reads. The full list of commands and template keys is in
+run as the `boxes` account, and everyone can use them: every account is in
+the `boxes` group, including ones added later. `boxes create` ends by saying
+whose the box is. The desktop box is always yours, so login never asks. The
+images live in one read-only store, `/usr/lib/containers/storage`, that every
+account reads. The full list of commands and template keys is in
 `/usr/local/share/boxes/README.md` (in this repository:
 `system/boxes/README.md`).
 

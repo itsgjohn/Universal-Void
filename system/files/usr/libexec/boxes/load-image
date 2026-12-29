@@ -23,9 +23,15 @@ mkdir -p "$store"
 runroot=$(mktemp -d /run/boxes-load.XXXXXX 2>/dev/null || mktemp -d)
 trap 'rm -rf "$runroot"' EXIT
 
+# force_mask: each file is stored as root:root 0755 (no setuid on disk), its
+# real owner and mode in the user.containers.override_stat xattr. Accounts
+# read the store with fuse-overlayfs and force_mask too (storage.conf), so in
+# their boxes the files are root's again, and sudo works. Without it, root's
+# files show as nobody's in a box.
 pm() {
-	# shellcheck disable=SC2086 # BOXES_STORE_OPTS: --storage-opt flags (tests)
-	podman --root "$store" --runroot "$runroot" ${BOXES_STORE_OPTS:-} "$@"
+	podman --root "$store" --runroot "$runroot" \
+		--storage-opt overlay.mount_program=/usr/bin/fuse-overlayfs \
+		--storage-opt overlay.force_mask=shared "$@"
 }
 
 while read -r ref name; do
