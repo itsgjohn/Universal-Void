@@ -29,8 +29,7 @@ mkdir -p /etc/containers
 printf '[containers]\ncgroups = "disabled"\n[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\n' >/etc/containers/containers.conf
 
 # The installer's own storage.conf writer.
-FUSE_OVERLAYFS=/usr/bin/fuse-overlayfs
-# shellcheck source=installer/backend/lib.sh
+# shellcheck source=../backend/lib.sh disable=SC1091
 . "$src/installer/backend/lib.sh"
 storage_conf_store /etc/containers/storage.conf /usr/lib/containers/storage
 if [ "${STORE_FORCE_MASK:-}" != "" ]; then   # probe: TODO remove
@@ -38,7 +37,7 @@ if [ "${STORE_FORCE_MASK:-}" != "" ]; then   # probe: TODO remove
 fi
 cat /etc/containers/storage.conf
 
-install -m 0755 "$src/system/files/usr/libexec/boxes/load-image" /usr/local/sbin/load-image
+install -D -m 0755 "$src/system/files/usr/libexec/boxes/load-image" /usr/local/sbin/load-image
 check "load the images into the shared store" /usr/local/sbin/load-image "$images"
 sh "$src/system/boxes/install.sh" >/dev/null || exit 1
 first=$(awk 'NR == 1 { print $2 }' "$images/refs")
