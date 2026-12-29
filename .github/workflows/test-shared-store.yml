@@ -1,0 +1,47 @@
+name: Test shared store
+
+# Boxes made from the shared, root-owned image store, as on an installed
+# Alpine system: sudo and package installs work in them. Runs in a
+# privileged Alpine container, with the images the ISO carries.
+on:
+  push:
+    # TEST-TAGS: the test branch is tested too, until it is merged.
+    branches: [main, claude/access-check]
+    paths:
+      - "system/boxes/**"
+      - "system/files/usr/libexec/boxes/**"
+      - "installer/backend/lib.sh"
+      - "installer/dev/test-shared-store.sh"
+      - ".github/workflows/test-shared-store.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        force_mask: ["", "shared"]
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Get the images the ISO carries
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q skopeo
+          sh installer/iso/get-boxes-image.sh /tmp/sys
+          cat /tmp/sys/images/refs
+
+      - name: Test in an Alpine container
+        run: |
+          docker run --rm --privileged -e STORE_FORCE_MASK='${{ matrix.force_mask }}' \
+            -v "$PWD:/src:ro" -v /tmp/sys/images:/images:ro \
+            alpine:3.25 sh /src/installer/dev/test-shared-store.sh /images
