@@ -24,7 +24,8 @@ runroot=$(mktemp -d /run/boxes-load.XXXXXX 2>/dev/null || mktemp -d)
 trap 'rm -rf "$runroot"' EXIT
 
 pm() {
-	podman --root "$store" --runroot "$runroot" "$@"
+	# shellcheck disable=SC2086 # BOXES_STORE_OPTS: --storage-opt flags (tests)
+	podman --root "$store" --runroot "$runroot" ${BOXES_STORE_OPTS:-} "$@"
 }
 
 while read -r ref name; do

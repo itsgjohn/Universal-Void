@@ -38,6 +38,10 @@ fi
 cat /etc/containers/storage.conf
 
 install -D -m 0755 "$src/system/files/usr/libexec/boxes/load-image" /usr/local/sbin/load-image
+if [ -n "${STORE_FORCE_MASK:-}" ]; then   # probe: TODO remove
+    BOXES_STORE_OPTS="--storage-opt overlay.mount_program=/usr/bin/fuse-overlayfs --storage-opt overlay.force_mask=$STORE_FORCE_MASK"
+    export BOXES_STORE_OPTS
+fi
 check "load the images into the shared store" /usr/local/sbin/load-image "$images"
 sh "$src/system/boxes/install.sh" >/dev/null || exit 1
 first=$(awk 'NR == 1 { print $2 }' "$images/refs")
